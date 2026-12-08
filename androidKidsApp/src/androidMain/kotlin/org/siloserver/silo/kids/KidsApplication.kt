@@ -1,5 +1,9 @@
 package org.siloserver.silo.kids
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.os.Build
+import org.siloserver.silo.common.downloads.DownloadWorker
 import android.app.Application
 import android.util.Log
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -82,6 +86,31 @@ class KidsApplication : Application(), Configuration.Provider, SingletonImageLoa
             org.siloserver.silo.common.data.sync.OutboxSyncStarter(context = this, registry = koin.get()).start()
         }
         startAfterKoin(koin)
+        startDownloads(koin)
+    }
+
+    /** What saving for a trip needs before the first download: its notification, and tidying after sign-outs. */
+    private fun startDownloads(koin: Koin) {
+        guarded("downloads channel") {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    DownloadWorker.NOTIFICATION_CHANNEL_ID,
+                    getString(R.string.tablet_downloads),
+                    NotificationManager.IMPORTANCE_LOW,
+                ).apply { setShowBadge(false) }
+                getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
+            }
+        }
+        // Removes files saved under a server this tablet has since left.
+        guarded("orphaned downloads") {
+            org.siloserver.silo.common.downloads.installOrphanedServerDataPurge(
+                context = this,
+                registry = koin.get(),
+                database = koin.get(),
+                storage = koin.get(),
+                legacyImporter = koin.getOrNull(),
+            )
+        }
     }
 
     /** Helpers that only matter once something is playing; kept apart so playback's own set stays readable. */

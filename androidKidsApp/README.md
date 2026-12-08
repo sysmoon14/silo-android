@@ -8,9 +8,9 @@ what a profile may watch; this app does not keep a second set of content rules.
 It is built for tablets in landscape. Every screen is drawn on a stage 1280
 units wide (`KidsStage`), so layouts keep their proportions on any tablet.
 
-## What works today
+## What it does
 
-Set-up, which a parent does once:
+Set-up, which a grown-up does once:
 
 1. **Find the server.** Servers on the same Wi-Fi are listed; a typed address
    also works. A plain-HTTP address asks for consent first.
@@ -20,8 +20,70 @@ Set-up, which a parent does once:
 3. **Choose the child.** Only profiles marked "Kids profile" are offered, with
    their age rating and libraries shown read-only. A profile PIN is asked for
    when the profile has one.
+4. **Set a grown-ups PIN,** choose how much watching a day allows, and choose
+   whether to pin the app to the screen.
 
-Home is a placeholder until the next milestone.
+The child's side:
+
+- **Home** has a tab for each kind of thing the profile's libraries hold:
+  Shows, Films, Songs, and Stories. Shows opens with up to two "keep watching"
+  cards. There is no search and no text a child has to read.
+- **A show's page** lists episodes as numbered pictures. A tick marks a watched
+  episode and a yellow outline marks the next one.
+- **The player** has three buttons (back ten seconds, pause, next episode), a
+  row of stars for the time left, and a screen lock. When an episode ends,
+  "What next?" offers the next episode, the same one again, or Home. Nothing
+  plays by itself unless a grown-up turns that on.
+- **Stories** are audiobooks, played through the audiobook player the phone
+  uses, so the place is kept across devices. **Songs** play one at a time.
+
+Watch limits are kept on the tablet, in minutes:
+
+- A daily allowance drains the stars as it is used. An episode that is already
+  playing may finish up to an overrun (10 minutes by default) past the limit.
+  An episode that would run further than that does not start, and the goodnight
+  screen shows instead.
+- Bedtime works the same way, against a start and end time.
+- Films can ask for the grown-ups PIN. A film a grown-up approves does not use
+  the day's stars.
+- Stories and songs do not use the allowance, but the goodnight screen blocks
+  them too.
+
+The rules live in `limits/WatchBudget.kt`, with a test for each one in
+`WatchBudgetTest`.
+
+The grown-ups' side opens by holding the padlock for three seconds and entering
+the PIN:
+
+- **Today**: minutes watched, what was watched, "Add 15 minutes", and "Done for
+  today".
+- **Screen time**: the daily allowance for weekdays and weekends, what one
+  star is worth, the overrun, bedtime, and whether films ask for a grown-up.
+- **Playback**: playing the next episode by itself, the screen lock, the
+  loudest volume, button sounds, spoken names, and which sections Home shows.
+- **This tablet**: pinning, downloads, "Only show downloads", the PIN, the
+  child profile, and sign-out.
+- **Downloads**: save episodes, films, and stories to the tablet. Home switches
+  to the saved items by itself when the server can't be reached.
+
+## Not checked on a tablet yet
+
+The tests draw every screen and start the real dependency graph, but nothing
+here has played video on a device. Check these on the tablet before relying on
+them: playback and resuming, the limits stopping an episode, downloads and
+offline play, pinning, and the volume cap. Songs are the least certain: the
+other Silo Android clients have no music player to share, so a song is played
+as a single item through the video player with the picture hidden.
+
+## Amazon Fire tablets
+
+- Fire tablets do not let an app replace the home screen, so "Use as the home
+  screen" is hidden there. Pinning is what keeps a child in the app. It needs
+  App Pinning turned on in the tablet's settings.
+- A sideloaded app normally shows only in the adult profile, not inside an
+  Amazon Kids child profile. Run Silo Kids from the adult profile, pinned.
+- The APK carries 32-bit and 64-bit ARM code, so it installs on every Fire
+  tablet that runs Fire OS 7 or later.
 
 ## Build and test
 
@@ -34,10 +96,35 @@ Home is a placeholder until the next milestone.
 
 `KidsDependencyGraphTest` starts the app's real dependency graph, so a missing
 binding fails the build instead of crashing on the tablet. `SetupScreensTest`
-draws each screen at 1280x800dp and saves a picture of it.
+and `KidsScreensTest` draw each screen at 1280x800dp and save a picture of it.
 
-The `Silo Kids Build` workflow runs the same tasks on each push to the `kids`
-branch and keeps the APK as a workflow artifact.
+### A build to keep on a tablet
+
+Android only installs an update over an app signed with the same key, and with
+a version code that is not lower. A debug build is signed with a key that
+differs on every machine, so give the build a key of your own:
+
+```sh
+export SILO_RELEASE_KEYSTORE=/path/to/silo-kids.keystore
+export SILO_RELEASE_KEYSTORE_PASSWORD=…
+export SILO_RELEASE_KEY_ALIAS=silo-kids
+./gradlew :androidKidsApp:assembleRelease \
+  -PsiloVersionName=0.1.0 \
+  -PsiloVersionCode=$(( ($(date +%s) - 1767225600) / 60 ))
+```
+
+The version code is the number of minutes since the start of 2026, so a later
+build always installs over an earlier one. The release build is shrunk by R8
+and runs much faster than a debug build on a slow tablet. With the keystore
+set, `assembleDebug` is signed with the same key, so a debug build can replace
+a release build without losing the tablet's set-up. Keep the keystore out of
+the repository.
+
+The `Silo Kids Build` workflow runs the tests and lint on each push to the
+`kids` branch and keeps the debug APK as a workflow artifact. When the
+repository has the secrets `SILO_KIDS_KEYSTORE_BASE64`,
+`SILO_KIDS_KEYSTORE_PASSWORD`, and `SILO_KIDS_KEY_ALIAS`, it signs with that
+key and keeps the release APK too.
 
 ## Conventions
 

@@ -21,7 +21,21 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.siloserver.silo.common.data.sync.SyncEngine
 import org.siloserver.silo.common.player.probe.BandwidthProbeScheduler
+import androidx.lifecycle.SavedStateHandle
+import io.ktor.client.HttpClient
+import org.koin.core.parameter.parametersOf
+import org.siloserver.silo.common.downloads.DownloadMetadataStore
+import org.siloserver.silo.common.downloads.OfflineMediaResolver
+import org.siloserver.silo.common.player.AudiobookPlayerViewModel
+import org.siloserver.silo.common.player.SiloPlayerFactory
+import org.siloserver.silo.common.player.video.VideoPlaybackSessionCoordinator
+import org.siloserver.silo.kids.data.KidsDownloads
+import org.siloserver.silo.kids.ui.grownups.DownloadsViewModel
+import org.siloserver.silo.kids.ui.grownups.GrownUpsViewModel
 import org.siloserver.silo.kids.ui.home.HomeViewModel
+import org.siloserver.silo.kids.ui.player.PlayerViewModel
+import org.siloserver.silo.kids.ui.show.ShowViewModel
+import org.siloserver.silo.network.apiv2.ApiV2Gate
 import org.siloserver.silo.kids.ui.navigation.KidsRoute
 import org.siloserver.silo.kids.ui.navigation.StartDestinationResolver
 import org.siloserver.silo.kids.ui.setup.FindServerViewModel
@@ -68,6 +82,26 @@ class KidsDependencyGraphTest {
         assertNotNull(koin.get<SignInViewModel>())
         assertNotNull(koin.get<PickChildViewModel>())
         assertNotNull(koin.get<HomeViewModel>())
+        assertNotNull(koin.get<GrownUpsViewModel>())
+        assertNotNull(koin.get<DownloadsViewModel>())
+        // These three read their arguments from the route they are opened on.
+        val episode = parametersOf(SavedStateHandle(mapOf("contentId" to "e1", "seriesId" to "s1")))
+        assertNotNull(koin.get<ShowViewModel> { episode })
+        assertNotNull(koin.get<PlayerViewModel> { episode })
+        assertNotNull(koin.get<AudiobookPlayerViewModel> { episode })
+    }
+
+    @Test
+    fun thePlayerAndDownloadsCanBeBuilt() {
+        // The playback service asks for this the moment it is created.
+        assertNotNull(koin.get<SiloPlayerFactory>())
+        assertNotNull(koin.get<VideoPlaybackSessionCoordinator>())
+        assertNotNull(koin.get<OfflineMediaResolver>())
+        assertNotNull(koin.get<KidsDownloads>())
+        // What KidsWorkerFactory hands the download workers.
+        assertNotNull(koin.get<DownloadMetadataStore>())
+        assertNotNull(koin.get<HttpClient>())
+        assertNotNull(koin.get<ApiV2Gate>())
     }
 
     @Test

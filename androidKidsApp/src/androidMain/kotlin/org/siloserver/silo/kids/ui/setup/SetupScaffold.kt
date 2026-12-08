@@ -38,10 +38,13 @@ import org.siloserver.silo.kids.ui.components.KidsLogo
 import org.siloserver.silo.kids.ui.theme.KidsColors
 import org.siloserver.silo.kids.ui.theme.KidsType
 
-/** The set-up steps this version has, in order. */
+/** The set-up steps, in order. */
 enum class SetupStep(val labelRes: Int) {
     SignIn(R.string.setup_step_sign_in),
     Child(R.string.setup_step_child),
+    Pin(R.string.setup_step_pin),
+    HowMuch(R.string.setup_step_how_much),
+    Lock(R.string.setup_step_lock),
 }
 
 /**

@@ -130,6 +130,11 @@ android {
     buildTypes {
         debug {
             buildConfigField("String", "RELEASE_CHANNEL", "\"dev\"")
+            // Signed like the release build when a keystore is given, so a
+            // debug build installs over a release build and keeps its set-up.
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
         release {
             buildConfigField("String", "RELEASE_CHANNEL", "\"sideload\"")

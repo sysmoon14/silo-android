@@ -45,16 +45,23 @@ const val PIN_LENGTH = 4
 fun PinPad(
     title: String,
     onComplete: (String) -> Unit,
-    onCancel: () -> Unit,
+    onCancel: (() -> Unit)?,
     modifier: Modifier = Modifier,
     busy: Boolean = false,
     error: String? = null,
+    /** False while the keys must not be pressed, without showing a spinner. */
+    enabled: Boolean = true,
+    subtitle: String? = null,
 ) {
     var pin by remember { mutableStateOf("") }
     LaunchedEffect(error) { if (error != null) pin = "" }
 
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(title, style = KidsType.Heading, color = KidsColors.White, textAlign = TextAlign.Center)
+        if (subtitle != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(subtitle, style = KidsType.Small, color = KidsColors.Soft, textAlign = TextAlign.Center)
+        }
         Spacer(Modifier.height(20.dp))
         val progress = stringResource(R.string.pin_progress, pin.length, PIN_LENGTH)
         Row(
@@ -81,7 +88,7 @@ fun PinPad(
             rows.forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     row.forEach { digit ->
-                        PinKey(enabled = !busy, onClick = {
+                        PinKey(enabled = !busy && enabled, onClick = {
                             if (pin.length < PIN_LENGTH) {
                                 pin += digit
                                 if (pin.length == PIN_LENGTH) onComplete(pin)
@@ -92,7 +99,7 @@ fun PinPad(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Spacer(Modifier.size(76.dp))
-                PinKey(enabled = !busy, onClick = {
+                PinKey(enabled = !busy && enabled, onClick = {
                     if (pin.length < PIN_LENGTH) {
                         pin += '0'
                         if (pin.length == PIN_LENGTH) onComplete(pin)
@@ -100,14 +107,16 @@ fun PinPad(
                 }) { Text("0", style = KidsType.Heading, color = KidsColors.White) }
                 val delete = stringResource(R.string.pin_delete)
                 PinKey(
-                    enabled = !busy && pin.isNotEmpty(),
+                    enabled = !busy && enabled && pin.isNotEmpty(),
                     onClick = { pin = pin.dropLast(1) },
                     modifier = Modifier.semantics { contentDescription = delete },
                 ) { Icon(Icons.AutoMirrored.Rounded.Backspace, contentDescription = null, tint = KidsColors.White) }
             }
         }
-        Spacer(Modifier.height(22.dp))
-        KidsQuietButton(text = stringResource(R.string.pin_cancel), onClick = onCancel)
+        if (onCancel != null) {
+            Spacer(Modifier.height(22.dp))
+            KidsQuietButton(text = stringResource(R.string.pin_cancel), onClick = onCancel)
+        }
     }
 }
 

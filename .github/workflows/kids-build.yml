@@ -22,6 +22,9 @@ jobs:
     name: Test, lint, and build the kids APK
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      # Only whether a signing key exists; the key itself reaches one step.
+      HAS_SIGNING_KEY: ${{ secrets.SILO_KIDS_KEYSTORE_BASE64 != '' }}
 
     steps:
       - name: Check out sources
@@ -38,7 +41,26 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@3f131e8634966bd73d06cc69884922b02e6faf92 # v6
 
+      # A tablet only takes an update signed with the key of the build it
+      # already has, and with a version code that is not lower. The code is the
+      # number of minutes since the start of 2026.
+      - name: Set the version
+        run: |
+          echo "SILO_VERSION_NAME=0.1.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+          echo "SILO_VERSION_CODE=$(( ($(date +%s) - 1767225600) / 60 ))" >> "$GITHUB_ENV"
+
+      - name: Use the signing key
+        if: env.HAS_SIGNING_KEY == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SILO_KIDS_KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/silo-kids.keystore"
+          echo "SILO_RELEASE_KEYSTORE=$RUNNER_TEMP/silo-kids.keystore" >> "$GITHUB_ENV"
+
       - name: Test, lint, and build
+        env:
+          SILO_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.SILO_KIDS_KEYSTORE_PASSWORD }}
+          SILO_RELEASE_KEY_ALIAS: ${{ secrets.SILO_KIDS_KEY_ALIAS }}
         run: |
           ./gradlew \
             :androidKidsApp:testDebugUnitTest \
@@ -46,15 +68,24 @@ jobs:
             :androidKidsApp:assembleDebug \
             --stacktrace
 
+      # The shrunk build is the one to keep on a tablet. Built on its own:
+      # R8 needs the memory the test run was using.
+      - name: Build the release APK
+        if: env.HAS_SIGNING_KEY == 'true'
+        env:
+          SILO_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.SILO_KIDS_KEYSTORE_PASSWORD }}
+          SILO_RELEASE_KEY_ALIAS: ${{ secrets.SILO_KIDS_KEY_ALIAS }}
+        run: ./gradlew :androidKidsApp:assembleRelease --stacktrace
+
       - name: Upload the APK
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
-          name: silo-kids-debug-apk
-          path: androidKidsApp/build/outputs/apk/debug/*.apk
+          name: silo-kids-apk
+          path: androidKidsApp/build/outputs/apk/*/*.apk
           if-no-files-found: error
           retention-days: 30
 
-      # SetupScreensTest draws every screen; the pictures show what a build
+      # The screen tests draw every screen; the pictures show what a build
       # looks like without installing it.
       - name: Upload screen pictures
         if: always()

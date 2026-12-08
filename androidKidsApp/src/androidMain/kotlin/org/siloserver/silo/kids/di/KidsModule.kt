@@ -1,9 +1,25 @@
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+
 package org.siloserver.silo.kids.di
 
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
 import android.provider.Settings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import org.koin.core.qualifier.named
+import org.siloserver.silo.common.di.AUDIOBOOK_PLAYBACK_SESSION_LIFECYCLE_QUALIFIER
+import org.siloserver.silo.common.player.AudiobookPlayerViewModel
+import org.siloserver.silo.common.player.video.VideoPlaybackSessionCoordinator
+import org.siloserver.silo.common.player.video.VideoPlaybackStarter
+import org.siloserver.silo.kids.data.KidsCatalog
+import org.siloserver.silo.kids.data.KidsDownloads
+import org.siloserver.silo.kids.playback.KidsVideoPlaybackStarter
+import org.siloserver.silo.kids.ui.grownups.DownloadsViewModel
+import org.siloserver.silo.kids.ui.player.PlayerViewModel
+import org.siloserver.silo.kids.ui.show.ShowViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.koin.android.ext.koin.androidContext
@@ -15,7 +31,21 @@ import org.siloserver.silo.common.network.DataStoreCleartextConsentStore
 import org.siloserver.silo.common.network.SiloClientBuildIdentity
 import org.siloserver.silo.common.profiles.ProfileLaunchPreferences
 import org.siloserver.silo.common.settings.AndroidServerSettingsCache
+import org.siloserver.silo.common.di.AUDIOBOOK_PLAYBACK_SESSION_MANAGER_QUALIFIER
+import org.siloserver.silo.common.player.AndroidSubtitlePresentation
+import org.siloserver.silo.common.player.AudioCapabilityManager
+import org.siloserver.silo.common.player.audio.PassthroughSuppressionScope
+import org.siloserver.silo.common.player.PlaybackCapabilityDetector
+import org.siloserver.silo.common.player.PlaybackSessionManager
+import org.siloserver.silo.common.player.SubtitleManager
 import org.siloserver.silo.kids.BuildConfig
+import org.siloserver.silo.kids.data.KidsSettingsStore
+import org.siloserver.silo.kids.data.WatchLedger
+import org.siloserver.silo.kids.device.KidsVoice
+import org.siloserver.silo.kids.device.VolumeCap
+import org.siloserver.silo.kids.limits.BudgetMonitor
+import org.siloserver.silo.kids.ui.components.KidsFeedback
+import org.siloserver.silo.kids.ui.grownups.GrownUpsViewModel
 import org.siloserver.silo.kids.ui.KidsArtworkLayout
 import org.siloserver.silo.kids.ui.home.HomeViewModel
 import org.siloserver.silo.kids.ui.navigation.StartDestinationResolver
@@ -130,16 +160,36 @@ val kidsModule = module {
         AndroidDeviceMetadataProvider(androidContext(), platform = "android", buildIdentity = get())
     }
 
-    // Nothing is downloaded yet, so playback always streams. Both are bound
-    // now because start-up housekeeping and the players look them up.
+    // Downloads, for watching without Wi-Fi. Bound as the phone binds them.
     single { org.siloserver.silo.common.downloads.DownloadStorage(androidContext()) }
+    single { org.siloserver.silo.common.downloads.DownloadMetadataStore(get()) }
+    // One-time import of a legacy download layout; nothing to import on a new
+    // app, but the resolver and start-up housekeeping both ask for it.
+    single { org.siloserver.silo.common.downloads.LegacyDownloadImporter(androidContext().filesDir, get()) }
+    single { org.siloserver.silo.common.downloads.OfflineMediaResolver(get(), get(), get()) }
+    single<org.siloserver.silo.repository.port.RevokedDownloadCleanupPort> {
+        org.siloserver.silo.common.downloads.RevokedDownloadCleanup(androidContext(), get(), get())
+    }
     single {
-        org.siloserver.silo.common.downloads.OfflineMediaResolver(
-            org.siloserver.silo.common.downloads.DownloadMetadataStore(get()),
-            get(),
-            get(),
+        org.siloserver.silo.common.downloads.DownloadEnqueuer(
+            androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(),
         )
     }
+
+    // What the shared player needs from each app. Subtitles are never shown
+    // here, but the player cannot be built without a subtitle manager.
+    single { SubtitleManager(libassBridge = get(), presentation = AndroidSubtitlePresentation.Phone) }
+    single { AudioCapabilityManager(androidContext()) }
+    single { PlaybackCapabilityDetector(androidContext(), get(), get(), get()) }
+    single(AUDIOBOOK_PLAYBACK_SESSION_MANAGER_QUALIFIER) {
+        PlaybackSessionManager(
+            playbackRepository = get(),
+            tokenManager = get(),
+            networkEvidenceProvider = get(),
+            passthroughSuppression = PassthroughSuppressionScope.None,
+        )
+    }
+    single { org.siloserver.silo.common.audiobook.AudiobookBookmarksStore(androidContext().filesDir) }
 
     // This tablet always reopens as its one child, so the launch choice is
     // never consulted; the shared account housekeeping still records into it.
@@ -157,8 +207,18 @@ val kidsModule = module {
     }
 
     single {
-        StartDestinationResolver(registry = get(), tokenManager = get(), authRepository = get(), cleartextConsent = get())
+        StartDestinationResolver(
+            registry = get(), tokenManager = get(), authRepository = get(), cleartextConsent = get(), settings = get(),
+        )
     }
+
+    // What a grown-up chose on this tablet, and what today has used.
+    single { KidsSettingsStore(androidContext().getSharedPreferences(KIDS_SETTINGS_PREFS, Context.MODE_PRIVATE)) }
+    single { WatchLedger(androidContext().getSharedPreferences(KIDS_LEDGER_PREFS, Context.MODE_PRIVATE)) }
+    single { BudgetMonitor(settings = get(), ledger = get()) }
+    single { KidsVoice(androidContext(), get()) }
+    single<KidsFeedback> { get<KidsVoice>() }
+    single { VolumeCap(androidContext(), get()) }
 
     // Set-up.
     viewModel { FindServerViewModel(authRepository = get(), cleartextConsent = get(), discovery = get()) }
@@ -174,10 +234,92 @@ val kidsModule = module {
     }
     viewModel { PickChildViewModel(profileRepository = get()) }
 
-    viewModel { HomeViewModel(profileRepository = get(), authRepository = get()) }
+    // What Home and the show page read, and what is saved on the tablet.
+    single { KidsCatalog(personal = get(), catalog = get(), sections = get()) }
+    single {
+        KidsDownloads(
+            enqueuer = get(),
+            repository = get(),
+            metadata = get(),
+            storage = get(),
+            legacyImporter = get(),
+            serverRegistry = get(),
+            profileRepository = get(),
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+    }
+
+    // Starting a stream. Each Silo app binds its own starter; see KidsVideoPlaybackStarter.
+    factory<VideoPlaybackStarter>(named(KIDS_STARTER)) {
+        KidsVideoPlaybackStarter(
+            catalogRepository = get(),
+            playbackSessionManager = get(),
+            profileRepository = get(),
+            capabilityDetector = get(),
+            playerSettingsStore = get(),
+            sessionLifecycle = get(),
+            reachabilityMonitor = get(),
+            userItemStatePort = get(),
+            seriesTrackChoiceWriter = get(),
+        )
+    }
+    factory { VideoPlaybackSessionCoordinator(starter = get(named(KIDS_STARTER))) }
+
+    viewModel { HomeViewModel(catalog = get(), downloads = get(), settingsStore = get(), budget = get()) }
+    viewModel { ShowViewModel(catalog = get(), downloads = get(), settings = get(), savedStateHandle = get()) }
+    viewModel {
+        PlayerViewModel(
+            coordinator = get(),
+            sessionManager = get(),
+            lifecycle = get(),
+            userItemState = get(),
+            finalWriter = get(),
+            catalog = get(),
+            downloads = get(),
+            settings = get(),
+            budget = get(),
+            ledger = get(),
+            savedStateHandle = get(),
+        )
+    }
+    // Stories play through Silo's shared audiobook player, bound as the phone and TV bind it.
+    viewModel {
+        AudiobookPlayerViewModel(
+            catalogRepository = get(),
+            playbackSessionManager = get(AUDIOBOOK_PLAYBACK_SESSION_MANAGER_QUALIFIER),
+            playbackSessionLifecycle = get(AUDIOBOOK_PLAYBACK_SESSION_LIFECYCLE_QUALIFIER),
+            capabilityDetector = get(),
+            bookmarksStore = get(),
+            userItemStatePort = get(),
+            outboxSyncScheduler = get(),
+            serverRegistry = get(),
+            profileRepository = get(),
+            offlineMediaResolver = get(),
+            audiobookSettings = get(),
+            seekIntervalStore = get(),
+            audiobookSeekRouter = get(),
+            savedStateHandle = get(),
+        )
+    }
+
+    viewModel {
+        GrownUpsViewModel(
+            settingsStore = get(),
+            ledger = get(),
+            budget = get(),
+            profileRepository = get(),
+            serverRegistry = get(),
+            authRepository = get(),
+            downloadCount = get<KidsDownloads>().savedCount,
+        )
+    }
+    viewModel { DownloadsViewModel(catalog = get(), catalogRepository = get(), downloads = get()) }
 }
 
+private const val KIDS_STARTER = "kidsVideoPlaybackStarter"
 private const val KIDS_PROFILE_LAUNCH_PREFS = "silo_kids_profile_launch"
+private const val KIDS_SETTINGS_PREFS = "silo_kids_settings"
+private const val KIDS_LEDGER_PREFS = "silo_kids_ledger"
 
 /**
  * The name a grown-up sees on their phone when approving this tablet's

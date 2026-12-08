@@ -101,11 +101,201 @@
     <string name="pin_progress">Entered %1$d of %2$d</string>
 
     <!-- Home, until the real one lands -->
-    <string name="home_hello">Hello, %1$s!</string>
-    <string name="home_hello_plain">Hello!</string>
-    <string name="home_coming">This tablet is set up. Shows arrive in the next version.</string>
-    <string name="home_start_again">Set up again</string>
-    <string name="home_start_again_confirm_title">Set this tablet up again?</string>
-    <string name="home_start_again_confirm_body">This signs the tablet out. You\'ll need your phone or password to sign back in.</string>
-    <string name="home_start_again_confirm">Sign out</string>
+    <string name="home_saved_only">Showing what is saved on this tablet</string>
+    <string name="home_card_episode">%1$s, episode %2$d</string>
+    <string name="home_card_film">%1$s</string>
+    <string name="home_offline_title">No Wi-Fi</string>
+    <string name="home_offline_body">Silo Kids can\'t reach your server, and nothing is saved on this tablet yet.</string>
+    <string name="home_failed_title">Something went wrong</string>
+    <string name="home_failed_body">Your Silo server answered, but couldn\'t list its libraries.</string>
+    <string name="home_empty_title">Nothing here yet</string>
+    <string name="home_empty_body">This profile can\'t see any shows, films, songs or stories. A grown-up can change that on the Silo server.</string>
+    <string name="home_nothing_saved_title">Nothing saved yet</string>
+    <string name="home_nothing_saved_body">A grown-up can save episodes in settings, or turn off “Only show downloads”.</string>
+
+    <!-- A show's page -->
+    <string name="show_back">Back</string>
+    <string name="show_play">Play</string>
+    <string name="show_season">Season %1$d</string>
+    <string name="show_episode">Episode %1$d</string>
+    <string name="show_episode_watched">Episode %1$d, watched</string>
+    <string name="show_unreachable">Silo Kids can\'t reach your server, and none of this show is saved on the tablet.</string>
+
+    <!-- Watching -->
+    <string name="player_play">Play</string>
+    <string name="player_pause">Pause</string>
+    <string name="player_back_ten">Back ten seconds</string>
+    <string name="player_next">Next episode</string>
+    <string name="player_lock">Lock the screen</string>
+    <string name="player_unlock">Unlock the screen. Hold for three seconds.</string>
+    <string name="player_again">Watch again</string>
+    <string name="player_home">Home</string>
+    <string name="player_problem_title">This one won\'t play</string>
+    <string name="player_problem_body">Try again, or pick something else.</string>
+    <string name="player_problem_offline">Silo Kids can\'t reach your server, and this one isn\'t saved on the tablet.</string>
+    <string name="story_back">Back thirty seconds</string>
+    <string name="story_forward">Forward thirty seconds</string>
+
+    <!-- Watching is over for today -->
+    <string name="times_up_title">All done for today</string>
+    <string name="times_up_night">Night night. See you tomorrow.</string>
+    <string name="times_up_tomorrow">See you tomorrow.</string>
+    <string name="times_up_grownups">Grown-ups</string>
+
+    <!-- Set-up, steps 3 to 5 -->
+    <string name="setup_step_pin">Grown-ups PIN</string>
+    <string name="setup_step_how_much">How much</string>
+    <string name="setup_step_lock">Lock the tablet</string>
+    <string name="pin_setup_title">Choose a grown-ups PIN</string>
+    <string name="pin_setup_subtitle">You need it to open settings, add time or leave Silo Kids. It stays on this tablet.</string>
+    <string name="pin_setup_enter">Choose four digits</string>
+    <string name="pin_setup_again">Enter it again</string>
+    <string name="pin_setup_mismatch">Those didn\'t match. Start again.</string>
+    <string name="pin_setup_start_over">Start over</string>
+    <string name="pin_setup_note">The padlock only opens after a three-second hold, so a stray tap never shows this keypad.</string>
+    <string name="pin_change_new">Choose a new PIN</string>
+    <string name="how_much_title">How much each day?</string>
+    <string name="how_much_subtitle">You set minutes. They see stars: a star drains as they watch, so a short episode uses less than a long one.</string>
+    <string name="how_much_any">Any</string>
+    <string name="how_much_minutes">minutes</string>
+    <string name="how_much_no_limit">no limit</string>
+    <string name="how_much_note_any">No stars. They can watch until goodnight.</string>
+    <plurals name="how_much_note">
+        <item quantity="one">%1$d minutes is %2$d star</item>
+        <item quantity="other">%1$d minutes is %2$d stars</item>
+    </plurals>
+    <string name="how_much_later">Weekends, films and the rest are in settings, behind the padlock.</string>
+    <string name="lock_title">Keep them in Silo Kids</string>
+    <string name="lock_subtitle">Pick how the tablet stays put once you hand it over.</string>
+    <string name="lock_pin_body">The tablet keeps Silo Kids on screen until a grown-up unpins it.</string>
+    <string name="lock_home">Make it the home screen</string>
+    <string name="lock_home_body">For a tablet that is only theirs. It opens straight into Silo Kids.</string>
+    <string name="lock_touch">Lock the screen while watching</string>
+    <string name="lock_touch_body">Taps do nothing during an episode until you hold the padlock.</string>
+    <string name="lock_hand_over">Hand over the tablet</string>
+
+    <!-- The grown-ups gate -->
+    <string name="gate_open">Grown-ups. Hold for three seconds.</string>
+    <string name="gate_title">Grown-ups only</string>
+    <string name="gate_subtitle">Enter your grown-ups PIN.</string>
+    <string name="gate_wrong">That\'s not the PIN.</string>
+    <string name="gate_wrong_again">Still not the PIN.</string>
+    <string name="gate_resting">Too many tries. Wait half a minute.</string>
+    <string name="gate_forgotten">Forgotten it? Clear Silo Kids\' storage in the tablet\'s settings, then set up again.</string>
+    <string name="gate_film_title">Ask a grown-up</string>
+    <string name="gate_film_subtitle">Films need a grown-up\'s PIN.</string>
+
+    <!-- Grown-ups: the side list -->
+    <string name="grownups_today">Today</string>
+    <string name="grownups_screen_time">Screen time</string>
+    <string name="grownups_playback">Playback</string>
+    <string name="grownups_tablet">This tablet</string>
+    <string name="grownups_back">Back to Silo Kids</string>
+
+    <!-- Grown-ups: Today -->
+    <plurals name="today_watched_of">
+        <item quantity="one">%1$d of %2$d minute watched</item>
+        <item quantity="other">%1$d of %2$d minutes watched</item>
+    </plurals>
+    <plurals name="today_watched">
+        <item quantity="one">%d minute watched</item>
+        <item quantity="other">%d minutes watched</item>
+    </plurals>
+    <plurals name="minutes_left_today">
+        <item quantity="one">%d minute left today</item>
+        <item quantity="other">%d minutes left today</item>
+    </plurals>
+    <plurals name="minutes_short">
+        <item quantity="one">%d min</item>
+        <item quantity="other">%d min</item>
+    </plurals>
+    <string name="today_no_limit">No daily limit.</string>
+    <string name="today_goodnight_at">Goodnight at %1$s.</string>
+    <string name="today_stop_time">Time\'s up for today.</string>
+    <string name="today_stop_done">Done for today.</string>
+    <string name="today_stop_bedtime">Bedtime until %1$s.</string>
+    <string name="today_add">Add 15 minutes</string>
+    <string name="today_done">Done for today</string>
+    <string name="today_undo_done">Allow watching again</string>
+    <string name="today_list_heading">Watched today</string>
+    <string name="today_list_empty">Nothing yet today.</string>
+    <string name="today_entry_episode">Episode %1$s</string>
+    <string name="today_entry_detail">%1$s · %2$s</string>
+    <string name="today_note">Add 15 minutes gives more time for today only. Done for today shows the goodnight screen after the current episode.</string>
+
+    <!-- Grown-ups: Screen time -->
+    <string name="time_each_day">Each day</string>
+    <string name="time_weekdays">Weekdays</string>
+    <string name="time_weekends">Weekends</string>
+    <string name="time_star">One star is</string>
+    <string name="time_films">Films</string>
+    <string name="time_films_ask">Ask a grown-up</string>
+    <string name="time_films_any">Like any show</string>
+    <string name="time_no_limit">No limit</string>
+    <string name="time_bedtime">Bedtime</string>
+    <string name="time_goodnight">Goodnight at</string>
+    <string name="time_morning">Good morning at</string>
+    <string name="time_winding_down">Winding down</string>
+    <string name="time_finish">Let the last episode finish</string>
+    <string name="time_overrun">It can run over by</string>
+    <string name="time_overrun_value">Up to %1$s</string>
+    <string name="time_show_stars">Show the stars while watching</string>
+    <string name="time_note">A short episode uses a sliver of a star. A long one uses more. An episode that would run over by more than this does not start.</string>
+
+    <!-- Grown-ups: Playback -->
+    <string name="playback_between">Between episodes</string>
+    <string name="playback_auto_next">Play the next episode by itself</string>
+    <string name="playback_between_note">Off: they pick again after every episode, so each one is a choice and a place to stop.</string>
+    <string name="playback_while">While watching</string>
+    <string name="playback_lock">Lock the screen</string>
+    <string name="playback_volume">Loudest volume</string>
+    <string name="playback_while_note">With the screen locked, taps do nothing until you hold the padlock.</string>
+    <string name="playback_sound">Sound</string>
+    <string name="playback_button_sounds">Button sounds</string>
+    <string name="playback_say_names">Say names out loud</string>
+    <string name="playback_show_on_home">Show on Home</string>
+    <string name="playback_show_note">Shows are always there. A section only appears when this profile has something in it.</string>
+    <string name="percent">%1$d%%</string>
+    <string name="section_shows">Shows</string>
+    <string name="section_films">Films</string>
+    <string name="section_songs">Songs</string>
+    <string name="section_stories">Stories</string>
+
+    <!-- Grown-ups: This tablet -->
+    <string name="tablet_staying">Staying in the app</string>
+    <string name="tablet_pin">Pin the app</string>
+    <string name="tablet_pin_note">The tablet asks you to confirm, and shows how to unpin. Set the tablet to ask for its own PIN when unpinning.</string>
+    <string name="tablet_pin_not_pinned">The app isn\'t pinned right now. On a Fire tablet, turn on App Pinning in Settings, Security &amp; Privacy, then switch this off and on again.</string>
+    <string name="tablet_home">Use as the home screen</string>
+    <string name="tablet_android_settings">Open the tablet\'s settings</string>
+    <string name="tablet_offline">Without Wi-Fi</string>
+    <string name="tablet_downloads">Downloads</string>
+    <plurals name="downloads_count">
+        <item quantity="one">%d download</item>
+        <item quantity="other">%d downloads</item>
+    </plurals>
+    <string name="tablet_only_downloads">Only show downloads</string>
+    <string name="tablet_offline_note">Download episodes here before a trip. Silo Kids switches to downloads by itself when there is no connection.</string>
+    <string name="tablet_grownups">Grown-ups</string>
+    <string name="tablet_change_pin">Change PIN</string>
+    <string name="tablet_child">Child profile</string>
+    <string name="tablet_server">Server</string>
+    <string name="tablet_sign_out">Sign out</string>
+    <string name="tablet_sign_out_title">Sign this tablet out?</string>
+    <string name="tablet_sign_out_body">You\'ll need your phone or password to sign back in. Your PIN and settings stay.</string>
+    <string name="tablet_grownups_note">What they can watch is set by this profile on your Silo server.</string>
+
+    <!-- Grown-ups: downloads -->
+    <string name="downloads_on_tablet">On this tablet</string>
+    <string name="downloads_space">%1$s saved. %2$s free.</string>
+    <string name="downloads_none">Nothing saved yet. Pick a show on the left.</string>
+    <string name="downloads_offline">The server can\'t be reached, so nothing new can be saved right now.</string>
+    <string name="downloads_save">Save</string>
+    <string name="downloads_save_all">Save this season</string>
+    <string name="downloads_remove">Remove</string>
+    <string name="downloads_saved">Saved · %1$s</string>
+    <string name="downloads_saving">Saving · %1$d%%</string>
+    <string name="downloads_failed_item">Didn\'t save. Remove it and try again.</string>
+    <string name="downloads_failed">That couldn\'t be saved. Check that downloads are allowed for this profile on your Silo server.</string>
+    <string name="downloads_episode_named">%1$d · %2$s</string>
 </resources>

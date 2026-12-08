@@ -1,11 +1,6 @@
 package org.siloserver.silo.kids
 
 import android.app.Application
-import android.graphics.Bitmap
-import android.os.Handler
-import android.os.Looper
-import android.view.PixelCopy
-import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -18,21 +13,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.siloserver.silo.common.discovery.DiscoveredServer
-import org.siloserver.silo.kids.ui.components.KidsStage
-import org.siloserver.silo.kids.ui.home.HomeContent
-import org.siloserver.silo.kids.ui.home.HomeUiState
 import org.siloserver.silo.kids.ui.setup.FindServerContent
 import org.siloserver.silo.kids.ui.setup.FindServerError
 import org.siloserver.silo.kids.ui.setup.FindServerUiState
@@ -43,10 +32,8 @@ import org.siloserver.silo.kids.ui.setup.SignInContent
 import org.siloserver.silo.kids.ui.setup.SignInStatus
 import org.siloserver.silo.kids.ui.setup.SignInUiState
 import org.siloserver.silo.kids.ui.theme.KidsColors
-import org.siloserver.silo.kids.ui.theme.KidsTheme
 import org.siloserver.silo.kids.ui.theme.KidsType
 import org.siloserver.silo.model.profile.Profile
-import java.io.File
 import kotlin.test.assertEquals
 
 /**
@@ -59,10 +46,7 @@ import kotlin.test.assertEquals
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], application = Application::class, qualifiers = "w1280dp-h800dp-land-xhdpi")
-class SetupScreensTest {
-    @get:Rule
-    val composeRule = createAndroidComposeRule<ComponentActivity>()
-
+class SetupScreensTest : ScreenTest() {
     @Test
     fun findServer_listsServersFoundOnTheNetwork() {
         var picked: DiscoveredServer? = null
@@ -176,18 +160,6 @@ class SetupScreensTest {
         save("2-pick-child-pin")
     }
 
-    @Test
-    fun home_greetsTheChild() {
-        show { HomeContent(state = HomeUiState(childName = "Mila"), onSignOut = {}) }
-        composeRule.onNodeWithText("Hello, Mila!").assertIsDisplayed()
-        save("3-home-placeholder")
-    }
-
-    private fun show(content: @Composable () -> Unit) {
-        composeRule.setContent { KidsTheme { KidsStage { content() } } }
-        composeRule.waitForIdle()
-    }
-
     @Composable
     private fun SignIn(state: SignInUiState) {
         SignInContent(
@@ -219,22 +191,6 @@ class SetupScreensTest {
                 ) { Text(profile.name.take(1), style = KidsType.Title, color = KidsColors.Ground) }
             },
         )
-    }
-
-    /**
-     * Copies the window's pixels. Compose's own `captureToImage` waits for a
-     * redraw that Robolectric never delivers, so this asks for the copy itself.
-     */
-    private fun save(name: String) {
-        composeRule.waitForIdle()
-        val window = composeRule.activity.window
-        val bitmap = Bitmap.createBitmap(window.decorView.width, window.decorView.height, Bitmap.Config.ARGB_8888)
-        var result = PixelCopy.ERROR_UNKNOWN
-        PixelCopy.request(window, bitmap, { result = it }, Handler(Looper.getMainLooper()))
-        shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(PixelCopy.SUCCESS, result, "Could not copy the screen for $name")
-        val dir = File("build/screens").apply { mkdirs() }
-        File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     private companion object {

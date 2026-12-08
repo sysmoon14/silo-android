@@ -1,5 +1,14 @@
 package org.siloserver.silo.kids.work
 
+import io.ktor.client.HttpClient
+import org.siloserver.silo.common.downloads.DownloadMetadataStore
+import org.siloserver.silo.common.downloads.DownloadStatusWorker
+import org.siloserver.silo.common.downloads.DownloadStorage
+import org.siloserver.silo.common.downloads.DownloadWorker
+import org.siloserver.silo.common.downloads.OfflineSubtitleRefreshWorker
+import org.siloserver.silo.network.ServerRegistry
+import org.siloserver.silo.repository.DownloadsRepository
+import org.siloserver.silo.repository.ProfileRepository
 import android.content.Context
 import android.util.Log
 import androidx.work.ListenableWorker
@@ -45,6 +54,40 @@ class KidsWorkerFactory : WorkerFactory() {
                 params = workerParameters,
                 reports = koin.get<PendingReportStore>(),
                 deleter = koin.get<HostedDiagnosticsReportDeleter>(),
+            )
+            // Saving for a trip: the phone app's download workers, built the same way.
+            DownloadWorker::class.java.name -> DownloadWorker(
+                appContext = appContext,
+                params = workerParameters,
+                repository = koin.get<DownloadsRepository>(),
+                storage = koin.get<DownloadStorage>(),
+                metadataStore = koin.get<DownloadMetadataStore>(),
+                httpClient = koin.get<HttpClient>(),
+                authorities = koin.get(),
+                devices = koin.get(),
+                transitions = koin.get(),
+                gate = koin.get(),
+                activeScope = {
+                    koin.get<ServerRegistry>().activeServerId.value to koin.get<ProfileRepository>().getActiveProfileId()
+                },
+                activeAccount = { koin.get<ServerRegistry>().activeAccountId.value },
+            )
+            DownloadStatusWorker::class.java.name -> DownloadStatusWorker(
+                appContext = appContext,
+                params = workerParameters,
+                repository = koin.get<DownloadsRepository>(),
+                authorities = koin.get(),
+                devices = koin.get(),
+            )
+            OfflineSubtitleRefreshWorker::class.java.name -> OfflineSubtitleRefreshWorker(
+                appContext = appContext,
+                params = workerParameters,
+                metadataStore = koin.get<DownloadMetadataStore>(),
+                storage = koin.get<DownloadStorage>(),
+                httpClient = koin.get<HttpClient>(),
+                authorities = koin.get(),
+                transitions = koin.get(),
+                gate = koin.get(),
             )
             else -> {
                 Log.w(TAG, "No factory match for $workerClassName")
