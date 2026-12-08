@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Silo Kids</string>
+
+    <!-- Set-up: shared -->
+    <string name="setup_step_sign_in">Sign in</string>
+    <string name="setup_step_child">Who\'s watching</string>
+    <string name="setup_next">Next</string>
+    <string name="setup_try_again">Try again</string>
+    <string name="setup_step_done">Done</string>
+
+    <!-- Set-up 1a: find the server -->
+    <string name="server_title">Find your Silo server</string>
+    <string name="server_subtitle">Silo Kids plays what\'s on your Silo server. Pick it below, or type its address.</string>
+    <string name="server_found_heading">On this Wi-Fi</string>
+    <string name="server_looking">Looking for Silo on this Wi-Fi…</string>
+    <string name="server_address_heading">Or type its address</string>
+    <string name="server_address_hint">silo.example.com</string>
+    <string name="server_connect">Connect</string>
+    <string name="server_error_bad_address">That doesn\'t look like an address. Try something like silo.example.com.</string>
+    <string name="server_error_not_reachable">No Silo server answered at that address. Check it and try again.</string>
+    <string name="server_error_update">This server needs updating before Silo Kids can use it.</string>
+    <string name="server_error_not_set_up">This server hasn\'t been set up yet. Finish its set-up in Silo first.</string>
+    <string name="server_error_unsafe">This address can\'t be used safely. Try its https address.</string>
+    <string name="cleartext_title">This connection isn\'t private</string>
+    <string name="cleartext_body">%1$s uses plain HTTP, so others on the same network could see what\'s sent, including sign-in details. This is usually fine on your home Wi-Fi.</string>
+    <string name="cleartext_accept">Connect anyway</string>
+    <string name="cleartext_decline">Cancel</string>
+
+    <!-- Set-up 1b: sign in -->
+    <string name="signin_title">Sign in with your phone</string>
+    <string name="signin_subtitle">Scan this with your phone\'s camera, then approve the tablet. No typing a password with little hands watching.</string>
+    <string name="signin_server">Signing in to %1$s</string>
+    <string name="signin_code_heading">Or open Silo on your phone, choose “Sign in a TV”, and enter</string>
+    <string name="signin_code_browser">You can also go to %1$s</string>
+    <string name="signin_qr_description">QR code to sign in this tablet</string>
+    <string name="signin_status_getting_code">Getting a code…</string>
+    <string name="signin_status_waiting">Waiting for your phone…</string>
+    <string name="signin_status_opened">Found it. Approve the tablet on your phone.</string>
+    <string name="signin_status_unreachable">Can\'t reach %1$s. Still trying…</string>
+    <string name="signin_status_rate_limited">The server is busy. Still trying…</string>
+    <string name="signin_status_signed_in">Signed in</string>
+    <string name="signin_status_signed_in_as">Signed in as %1$s</string>
+    <string name="signin_status_couldnt_finish">That didn\'t finish. Get a new code and try again.</string>
+    <string name="signin_status_denied">The sign-in was declined on the phone.</string>
+    <string name="signin_status_paused">The code timed out.</string>
+    <string name="signin_status_failed">Couldn\'t get a code from the server.</string>
+    <string name="signin_status_update_required">This server needs updating before Silo Kids can use it.</string>
+    <string name="signin_new_code">Show a new code</string>
+    <string name="signin_use_password">Use a password instead</string>
+    <string name="signin_use_code">Use my phone instead</string>
+    <string name="signin_change_server">Change server</string>
+    <string name="signin_password_title">Sign in with a password</string>
+    <string name="signin_password_subtitle">Use your own Silo account. You\'ll choose your child\'s profile next.</string>
+    <string name="signin_username">Username</string>
+    <string name="signin_password">Password</string>
+    <string name="signin_submit">Sign in</string>
+    <string name="signin_error_username_required">Type your username.</string>
+    <string name="signin_error_password_required">Type your password.</string>
+    <string name="signin_error_invalid">That username or password isn\'t right.</string>
+    <string name="signin_error_password_off">This server doesn\'t take passwords here. Use your phone instead.</string>
+    <string name="signin_error_disabled">This account is turned off.</string>
+    <string name="signin_error_rate_limited">Too many tries. Wait a minute, then try again.</string>
+    <string name="signin_error_network">Can\'t reach the server. Check the Wi-Fi and try again.</string>
+    <string name="signin_error_save_failed">Couldn\'t save the sign-in on this tablet. Try again.</string>
+    <string name="signin_error_other">The server refused that sign-in.</string>
+
+    <!-- Set-up 2: who's watching -->
+    <string name="child_title">Who is this tablet for?</string>
+    <string name="child_subtitle">These are the child profiles on your Silo server.</string>
+    <string name="child_subtitle_all">These are the profiles on your Silo server.</string>
+    <string name="child_loading">Finding profiles…</string>
+    <string name="child_none_title">No child profiles yet</string>
+    <string name="child_none_body">In Silo, open Profiles, add one for your child and turn on “Kids profile”. Then come back here.</string>
+    <string name="child_check_again">Check again</string>
+    <string name="child_show_others">Show other profiles</string>
+    <string name="child_error_network">Can\'t reach the server. Check the Wi-Fi and try again.</string>
+    <string name="child_error_server">The server couldn\'t list its profiles.</string>
+    <string name="child_limit_rating">Age rating</string>
+    <string name="child_limit_rating_none">No limit</string>
+    <string name="child_limit_rating_up_to">Up to %1$s</string>
+    <string name="child_limit_libraries">Libraries</string>
+    <string name="child_limit_libraries_all">All libraries</string>
+    <string name="child_limit_libraries_none">None chosen yet</string>
+    <plurals name="child_limit_libraries_count">
+        <item quantity="one">%1$d library</item>
+        <item quantity="other">%1$d libraries</item>
+    </plurals>
+    <string name="child_limit_note">Set on your Silo server. Silo Kids shows only what this profile is allowed to see.</string>
+    <string name="child_not_child_note">This isn\'t marked as a kids profile, so check its limits in Silo.</string>
+    <string name="child_selected">Selected</string>
+    <string name="child_has_pin">Has a PIN</string>
+
+    <!-- PIN pad -->
+    <string name="pin_title">Enter the PIN for %1$s</string>
+    <string name="pin_error_wrong">That PIN isn\'t right. Try again.</string>
+    <string name="pin_error_network">Can\'t reach the server. Try again.</string>
+    <string name="pin_error_server">The server couldn\'t check that PIN.</string>
+    <string name="pin_delete">Delete</string>
+    <string name="pin_cancel">Cancel</string>
+    <string name="pin_progress">Entered %1$d of %2$d</string>
+
+    <!-- Home, until the real one lands -->
+    <string name="home_hello">Hello, %1$s!</string>
+    <string name="home_hello_plain">Hello!</string>
+    <string name="home_coming">This tablet is set up. Shows arrive in the next version.</string>
+    <string name="home_start_again">Set up again</string>
+    <string name="home_start_again_confirm_title">Set this tablet up again?</string>
+    <string name="home_start_again_confirm_body">This signs the tablet out. You\'ll need your phone or password to sign back in.</string>
+    <string name="home_start_again_confirm">Sign out</string>
+</resources>

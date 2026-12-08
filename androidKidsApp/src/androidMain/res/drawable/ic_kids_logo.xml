@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Silo Kids mark: a play triangle resting on two bars. Its own shape, in Silo's colours. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="64dp"
+    android:viewportWidth="48"
+    android:viewportHeight="64">
+    <path
+        android:fillColor="#2F7BFF"
+        android:pathData="M12,4.5C12,2.6 14.1,1.4 15.8,2.4L36.4,14.6C38,15.6 38,17.9 36.4,18.9L15.8,31.1C14.1,32.1 12,30.9 12,29Z" />
+    <path
+        android:fillColor="#E8335F"
+        android:pathData="M12,36L36,36A6,6 0,0 1,42 42L42,42A6,6 0,0 1,36 48L12,48A6,6 0,0 1,6 42L6,42A6,6 0,0 1,12 36Z" />
+    <path
+        android:fillColor="#FF8A1F"
+        android:pathData="M8,52L40,52A6,6 0,0 1,46 58L46,58A6,6 0,0 1,40 64L8,64A6,6 0,0 1,2 58L2,58A6,6 0,0 1,8 52Z" />
+</vector>
