@@ -41,6 +41,8 @@ import org.siloserver.silo.common.player.SubtitleManager
 import org.siloserver.silo.kids.BuildConfig
 import org.siloserver.silo.kids.data.KidsFavourites
 import org.siloserver.silo.kids.data.KidsRowCache
+import org.siloserver.silo.kids.data.KidsStills
+import org.siloserver.silo.kids.ui.info.InfoViewModel
 import org.siloserver.silo.kids.data.KidsRowsStore
 import org.siloserver.silo.kids.data.KidsSettingsStore
 import org.siloserver.silo.kids.ui.browse.RowViewModel
@@ -225,6 +227,7 @@ val kidsModule = module {
     single { KidsRowsStore(androidContext().getSharedPreferences(KIDS_ROWS_PREFS, Context.MODE_PRIVATE)) }
     single { KidsFavourites(androidContext().getSharedPreferences(KIDS_OPENED_PREFS, Context.MODE_PRIVATE)) }
     single { KidsRowCache() }
+    single { KidsStills(manifests = get()) }
     single { KidsVoice(androidContext(), get()) }
     single<KidsFeedback> { get<KidsVoice>() }
     single { VolumeCap(androidContext(), get()) }
@@ -283,6 +286,12 @@ val kidsModule = module {
     viewModel {
         RowViewModel(
             catalog = get(), rowCache = get(), settingsStore = get(), budget = get(), opened = get(),
+            savedStateHandle = get(),
+        )
+    }
+    viewModel {
+        InfoViewModel(
+            catalog = get(), stills = get(), rowCache = get(), settingsStore = get(), budget = get(),
             savedStateHandle = get(),
         )
     }

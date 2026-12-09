@@ -176,7 +176,7 @@ fun SearchScreen(viewModel: SearchViewModel, routes: ItemRoutes, onBack: () -> U
         }
     }
     BehindPin(viewModel::isPin, onGrownUps) { askForPin ->
-    OpensItems(routes, state.settings, viewModel::isPin, onOpened = viewModel::onOpened) { open ->
+    OpensItems(routes, state.settings, viewModel::isPin, onOpened = viewModel::onOpened) { open, _ ->
         SearchContent(
             state = state,
             onBack = onBack,
@@ -269,7 +269,7 @@ fun SearchContent(
                                 feedback.say(item.title)
                                 onItem(item)
                             },
-                            size = 140.dp,
+                            height = 170.dp,
                             locked = state.settings.locks(item),
                         )
                     }

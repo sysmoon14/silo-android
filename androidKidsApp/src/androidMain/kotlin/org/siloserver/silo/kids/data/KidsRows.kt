@@ -278,10 +278,16 @@ class KidsRowsStore(private val prefs: SharedPreferences) {
  */
 class KidsRowCache {
     private val rows = MutableStateFlow<Map<String, List<KidsItem>>>(emptyMap())
+    private val items = MutableStateFlow<Map<String, KidsItem>>(emptyMap())
 
     fun put(key: String, items: List<KidsItem>) = rows.update { it + (key to items) }
 
     fun get(key: String): List<KidsItem>? = rows.value[key]
+
+    /** Holds the item whose page is opening, so the page has its name and picture before the server answers. */
+    fun keep(item: KidsItem) = items.update { it + (item.id to item) }
+
+    fun item(id: String): KidsItem? = items.value[id]
 }
 
 /** What this tablet has opened most, for the Favourites row. */

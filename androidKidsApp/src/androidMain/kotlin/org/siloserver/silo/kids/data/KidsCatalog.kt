@@ -238,6 +238,14 @@ class KidsCatalog(
         )
     }
 
+    /** An item's own page: its words and every picture the server has for it. */
+    suspend fun info(contentId: String, kind: ItemKind, libraryId: Int?): Loaded<KidsInfo> =
+        when (val result = catalog.getItemDetail(contentId, libraryId)) {
+            is ApiResult.Success -> Loaded.Ok(result.data.toInfo(kind))
+            is ApiResult.NetworkError -> Loaded.Offline
+            is ApiResult.Error -> Loaded.Failed
+        }
+
     suspend fun episodes(seriesId: String, seasonNumber: Int, libraryId: Int?): Loaded<List<KidsEpisode>> =
         when (val result = catalog.getEpisodes(seriesId, seasonNumber, libraryId)) {
             is ApiResult.Success -> Loaded.Ok(result.data.episodes.sortedBy { it.episodeNumber }.map { it.toKidsEpisode() })

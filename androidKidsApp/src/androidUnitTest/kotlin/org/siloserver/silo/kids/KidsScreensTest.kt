@@ -52,6 +52,10 @@ import org.siloserver.silo.kids.ui.grownups.TabletState
 import org.siloserver.silo.kids.ui.home.HomeContent
 import org.siloserver.silo.kids.ui.home.HomeProblem
 import org.siloserver.silo.kids.ui.home.HomeUiState
+import org.siloserver.silo.kids.ui.info.InfoContent
+import org.siloserver.silo.kids.ui.info.InfoUiState
+import org.siloserver.silo.kids.data.KidsInfo
+import org.siloserver.silo.kids.data.KidsPicture
 import org.siloserver.silo.kids.ui.limits.TimesUpContent
 import org.siloserver.silo.kids.ui.player.PlayerActions
 import org.siloserver.silo.kids.ui.player.PlayerContent
@@ -109,17 +113,21 @@ class KidsScreensTest : ScreenTest() {
     @Test
     fun home_mixesEveryLibraryInRows() {
         var opened: KidsItem? = null
+        var played: KidsItem? = null
         show {
             HomeContent(
                 state = HOME.copy(status = status(watchedMinutes = 20)),
                 onPage = {}, onItem = { opened = it }, onRow = {}, onSearch = {}, onGrownUps = {}, onRetry = {},
+                onPlay = { played = it },
             )
         }
         composeRule.onNodeWithText("Keep watching").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Hey Duggee, episode 9").assertIsDisplayed()
+        save("6-home")
+        // A Keep watching card carries on straight away; any other picture opens its page.
+        composeRule.onNodeWithContentDescription("Hey Duggee, episode 9").performClick()
+        assertEquals("d9", played?.id)
         composeRule.onAllNodesWithText("Peppa Pig")[0].performClick()
         assertEquals("s3", opened?.id)
-        save("6-home")
     }
 
     @Test
@@ -190,6 +198,71 @@ class KidsScreensTest : ScreenTest() {
         }
         composeRule.onNodeWithText("Quick ones").assertIsDisplayed()
         save("14-row")
+    }
+
+    @Test
+    fun info_showsAFilmsPicturesBeforeItPlays() {
+        var played = false
+        show {
+            InfoContent(
+                state = InfoUiState(item = FILMS[0], loading = false, info = FROZEN, status = status(watchedMinutes = 20)),
+                onBack = {}, onPlay = { played = true }, onGrownUps = {},
+            )
+        }
+        composeRule.onNodeWithText("Frozen").assertIsDisplayed()
+        composeRule.onNodeWithText("Pictures").assertIsDisplayed()
+        save("16-info-film")
+        composeRule.onNodeWithContentDescription("Play").performClick()
+        assertEquals(true, played)
+    }
+
+    @Test
+    fun info_opensAPictureBigAndWhole() {
+        show {
+            InfoContent(
+                state = InfoUiState(item = FILMS[0], loading = false, info = FROZEN, status = status(watchedMinutes = 20)),
+                onBack = {}, onPlay = {}, onGrownUps = {},
+            )
+        }
+        composeRule.onNodeWithContentDescription("Picture 2").performClick()
+        composeRule.onNodeWithContentDescription("Close").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Next picture").assertIsDisplayed()
+        save("16-info-picture")
+    }
+
+    @Test
+    fun info_showsThePadlockWhenAFilmNeedsAGrownUp() {
+        show {
+            InfoContent(
+                state = InfoUiState(
+                    item = FILMS[0], loading = false, info = FROZEN,
+                    settings = KidsSettings(films = FilmRule.AskGrownUp), status = status(watchedMinutes = 20),
+                ),
+                onBack = {}, onPlay = {}, onGrownUps = {},
+            )
+        }
+        composeRule.onNodeWithContentDescription("Play: a grown-up enters the PIN first").assertIsDisplayed()
+    }
+
+    @Test
+    fun info_saysListenForAStory() {
+        show {
+            InfoContent(
+                state = InfoUiState(
+                    item = STORIES[0], loading = false,
+                    info = KidsInfo(
+                        id = "b1", kind = ItemKind.Story, title = "The Gruffalo", runtimeMinutes = 27,
+                        overview = "A mouse takes a stroll through the deep dark wood.",
+                        cover = KidsPicture("file:///none/cover.jpg", HASHES[2], 1f),
+                        pictures = listOf(KidsPicture("file:///none/cover.jpg", HASHES[2], 1f)),
+                    ),
+                    status = status(watchedMinutes = 20),
+                ),
+                onBack = {}, onPlay = {}, onGrownUps = {},
+            )
+        }
+        composeRule.onNodeWithContentDescription("Listen").assertIsDisplayed()
+        save("16-info-story")
     }
 
     @Test
@@ -428,6 +501,24 @@ class KidsScreensTest : ScreenTest() {
                 played = number < 3, progress = if (number == 3) 0.4f else 0f, fileId = number,
             )
         }
+        // Blurred stand-ins: what a picture looks like while it loads.
+        val HASHES = listOf(
+            "1QcSHQRnh493V4dIh4eXh1h4kJUI", "3PcNNYSFeXh/d3eld0iHZoZgVwh2", "3OcRJYB4d3h/iIeHeEh3eIhw+j3A",
+            "HBkSHYSIeHiPiHh8eJd4eTN0EEQG", "VggKDYAW6lZvdYd6d2iZh/p4GE/k",
+        )
+        val FROZEN = KidsInfo(
+            id = "f1", kind = ItemKind.Film, title = "Frozen", runtimeMinutes = 102,
+            overview = "Anna sets off on an adventure with Kristoff, his reindeer Sven and a snowman called Olaf to find her sister Elsa.",
+            backdrop = KidsPicture("file:///none/backdrop.jpg", HASHES[0], 16f / 9f),
+            cover = KidsPicture("file:///none/poster.jpg", HASHES[1], 2f / 3f),
+            pictures = listOf(
+                KidsPicture("file:///none/backdrop.jpg", HASHES[0], 16f / 9f),
+                KidsPicture("file:///none/poster.jpg", HASHES[1], 2f / 3f),
+                KidsPicture("file:///none/chapter1.jpg", HASHES[3], 16f / 9f),
+                KidsPicture("file:///none/chapter2.jpg", HASHES[4], 16f / 9f),
+                KidsPicture("file:///none/chapter3.jpg", HASHES[2], 16f / 9f),
+            ),
+        )
         val NO_ACTIONS = PlayerActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {})
 
         fun saved(id: String, number: Int, state: SavedState, progress: Float) = SavedItem(

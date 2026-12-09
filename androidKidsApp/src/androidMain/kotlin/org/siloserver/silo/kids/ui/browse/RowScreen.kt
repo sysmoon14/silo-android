@@ -38,7 +38,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.siloserver.silo.kids.R
-import org.siloserver.silo.kids.data.ItemKind
 import org.siloserver.silo.kids.data.KidsCatalog
 import org.siloserver.silo.kids.data.KidsExtra
 import org.siloserver.silo.kids.data.KidsFavourites
@@ -142,8 +141,10 @@ class RowViewModel(
 fun RowScreen(viewModel: RowViewModel, routes: ItemRoutes, onBack: () -> Unit, onGrownUps: () -> Unit) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     BehindPin(viewModel::isPin, onGrownUps) { askForPin ->
-        OpensItems(routes, state.settings, viewModel::isPin, onOpened = viewModel::onOpened) { open ->
-            RowContent(state, onBack = onBack, onItem = open, onRetry = viewModel::load, onGrownUps = askForPin)
+        OpensItems(routes, state.settings, viewModel::isPin, onOpened = viewModel::onOpened) { open, play ->
+            // Keep watching carries on where it left off; anything else opens its own page first.
+            val onItem = if (state.extra == KidsExtra.KeepWatching) play else open
+            RowContent(state, onBack = onBack, onItem = onItem, onRetry = viewModel::load, onGrownUps = askForPin)
         }
     }
 }
@@ -236,14 +237,11 @@ fun ItemGrid(
     settings: KidsSettings,
     onItem: (KidsItem) -> Unit,
     modifier: Modifier = Modifier,
-    tile: Dp = 160.dp,
+    tile: Dp = TILE_HEIGHT,
 ) {
     BoxWithConstraints(modifier.fillMaxSize()) {
         val gap = 24.dp
-        // Episodes are wide: give each line the room its widest picture needs.
-        val widest = if (items.any { it.kind == ItemKind.Episode }) tile * 1.6f else tile
-        val columns = columnsFor(maxWidth - 72.dp, widest, gap)
-        val lines = items.chunked(columns)
+        val lines = packLines(items, maxWidth - 72.dp, tile, gap)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 36.dp, end = 36.dp, top = 8.dp, bottom = 36.dp),
@@ -252,7 +250,7 @@ fun ItemGrid(
             items(lines.size) { index ->
                 Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                     lines[index].forEach { item ->
-                        ItemTile(item, onClick = { onItem(item) }, size = tile, locked = settings.locks(item))
+                        ItemTile(item, onClick = { onItem(item) }, height = tile, locked = settings.locks(item))
                     }
                 }
             }

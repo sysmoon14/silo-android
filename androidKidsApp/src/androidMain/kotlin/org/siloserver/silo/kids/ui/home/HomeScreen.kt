@@ -64,7 +64,8 @@ import org.siloserver.silo.kids.ui.browse.ItemRow
 import org.siloserver.silo.kids.ui.browse.ItemTile
 import org.siloserver.silo.kids.ui.browse.OpensItems
 import org.siloserver.silo.kids.ui.browse.RowHeading
-import org.siloserver.silo.kids.ui.browse.columnsFor
+import org.siloserver.silo.kids.ui.browse.TILE_HEIGHT
+import org.siloserver.silo.kids.ui.browse.packLines
 import org.siloserver.silo.kids.ui.browse.icon
 import org.siloserver.silo.kids.ui.browse.locks
 import org.siloserver.silo.kids.ui.components.HoldToOpen
@@ -97,11 +98,12 @@ fun HomeScreen(viewModel: HomeViewModel, routes: HomeRoutes) {
     }
     var gateForSettings by rememberSaveable { mutableStateOf(false) }
 
-    OpensItems(routes.items, state.settings, viewModel::isPin, onOpened = viewModel::onOpened) { open ->
+    OpensItems(routes.items, state.settings, viewModel::isPin, onOpened = viewModel::onOpened) { open, play ->
         HomeContent(
             state = state,
             onPage = viewModel::select,
             onItem = open,
+            onPlay = play,
             onRow = { row -> routes.onRow(row, state.selected) },
             onSearch = routes.onSearch,
             onGrownUps = { gateForSettings = true },
@@ -129,6 +131,8 @@ fun HomeContent(
     onSearch: () -> Unit,
     onGrownUps: () -> Unit,
     onRetry: () -> Unit,
+    /** A tap on a Keep watching card: it carries on straight away. */
+    onPlay: (KidsItem) -> Unit = onItem,
 ) {
     val stop = state.status?.stop
     if (stop != null && !state.loading) {
@@ -177,6 +181,10 @@ fun HomeContent(
                             feedback.say(item.title)
                             onItem(item)
                         },
+                        onPlay = { item ->
+                            feedback.tap()
+                            onPlay(item)
+                        },
                         onHeading = { row, name ->
                             feedback.tap()
                             feedback.say(name)
@@ -224,14 +232,14 @@ private fun TopBar(title: String, status: BudgetStatus?, savedOnly: Boolean, onS
 
 /** The page's rows, then on a section's page everything in it from A to Z. */
 @Composable
-private fun Rows(state: HomeUiState, onItem: (KidsItem) -> Unit, onHeading: (KidsRow, String) -> Unit) {
+private fun Rows(state: HomeUiState, onItem: (KidsItem) -> Unit, onPlay: (KidsItem) -> Unit, onHeading: (KidsRow, String) -> Unit) {
     val listState = rememberLazyListState()
     // A new page starts at its top.
     LaunchedEffect(state.selected) { listState.scrollToItem(0) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val tile = 150.dp
+        val tile = TILE_HEIGHT
         val gap = 22.dp
-        val columns = columnsFor(maxWidth - 72.dp, tile, gap)
+        val lines = packLines(state.all, maxWidth - 72.dp, tile, gap)
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -239,7 +247,7 @@ private fun Rows(state: HomeUiState, onItem: (KidsItem) -> Unit, onHeading: (Kid
             verticalArrangement = Arrangement.spacedBy(28.dp),
         ) {
             items(state.rows, key = { it.key }) { row ->
-                ItemRow(row, state.settings, onHeading = onHeading, onItem = onItem)
+                ItemRow(row, state.settings, onHeading = onHeading, onItem = onItem, onPlay = onPlay)
             }
             val section = state.selected.section
             if (section != null && state.all.isNotEmpty()) {
@@ -252,11 +260,10 @@ private fun Rows(state: HomeUiState, onItem: (KidsItem) -> Unit, onHeading: (Kid
                     )
                 }
                 // The grid is drawn a line at a time, so it scrolls with the rows above it.
-                val lines = state.all.chunked(columns)
                 items(lines.size, key = { "all-$it" }) { index ->
                     Row(Modifier.padding(horizontal = 36.dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
                         lines[index].forEach { item ->
-                            ItemTile(item, onClick = { onItem(item) }, size = tile, locked = state.settings.locks(item))
+                            ItemTile(item, onClick = { onItem(item) }, height = tile, locked = state.settings.locks(item))
                         }
                     }
                 }

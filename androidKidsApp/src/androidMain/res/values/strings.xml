@@ -132,6 +132,13 @@
     <!-- A show's page -->
     <string name="show_back">Back</string>
     <string name="show_play">Play</string>
+    <string name="info_listen">Listen</string>
+    <string name="info_play_locked">Play: a grown-up enters the PIN first</string>
+    <string name="info_pictures">Pictures</string>
+    <string name="info_picture">Picture %1$d</string>
+    <string name="info_close">Close</string>
+    <string name="info_previous">Previous picture</string>
+    <string name="info_next">Next picture</string>
     <string name="show_season">Season %1$d</string>
     <string name="show_episode">Episode %1$d</string>
     <string name="show_episode_watched">Episode %1$d, watched</string>

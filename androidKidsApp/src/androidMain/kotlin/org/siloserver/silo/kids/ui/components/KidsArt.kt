@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
@@ -42,13 +43,18 @@ fun KidsArt(
     thumbhash: String?,
     modifier: Modifier = Modifier,
     kind: DefaultArtworkKind = DefaultArtworkKind.Tv,
+    /** [ContentScale.Fit] shows the whole picture, on whatever is behind it. */
+    contentScale: ContentScale = ContentScale.Crop,
 ) {
-    Box(modifier.background(KidsColors.Panel)) {
+    // A whole picture sits on whatever is behind it, not on a panel.
+    val ground = if (contentScale == ContentScale.Fit) Modifier else Modifier.background(KidsColors.Panel)
+    Box(modifier.then(ground)) {
         ThumbhashImage(
             url = url,
             thumbhash = thumbhash,
             contentDescription = null,
             modifier = Modifier.fillMaxSize(),
+            contentScale = contentScale,
             defaultArtwork = kind,
         )
     }

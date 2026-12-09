@@ -30,8 +30,17 @@ The child's side:
   own Home rows from the Silo server, "Quick ones" (shows with short episodes
   and short films), and a row for each section. Shows, Films, Songs, and
   Stories each have a tab with their own rows and everything A to Z.
-- Tapping a row's name says it aloud and opens the whole row. Shows are round
-  pictures; films, stories and songs are rounded squares with a small badge.
+- Tapping a row's name says it aloud and opens the whole row. Every picture
+  keeps its own shape, so none of it is cut off: shows and films are tall
+  posters, stories and songs square covers, episodes wide, each with a small
+  badge saying which. A Keep watching card plays straight away.
+- **An item's own page** opens before a film, episode, story or song plays: its
+  backdrop, cover, title (the film's logo when the server has one), how long
+  it lasts, and a big Play button (Listen for a story). Along the bottom is a
+  strip of pictures: the server's artwork, chapter pictures, and for films
+  and episodes a dozen moments cut from the server's seek-bar previews. Tapping
+  one shows it whole, as big as the screen, to swipe through. When films need
+  a grown-up, the PIN is asked for at this page's Play button.
 - **Find** has big letter keys in A to Z order and shows results from the first
   letter. A microphone appears only when the tablet has an app that can listen.
 - **A show's page** lists episodes as numbered pictures. A tick marks a watched

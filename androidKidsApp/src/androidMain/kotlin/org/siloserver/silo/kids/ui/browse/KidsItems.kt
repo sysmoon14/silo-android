@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -73,6 +74,8 @@ import org.siloserver.silo.kids.ui.theme.KidsType
 /** Where a tap on a picture leads. */
 class ItemRoutes(
     val onShow: (seriesId: String, libraryId: Int?) -> Unit,
+    /** A film, episode, story or song's own page, with its pictures and a Play button. */
+    val onInfo: (KidsItem) -> Unit,
     /** [approved] is true when a grown-up has just entered the PIN for it. */
     val onWatch: (contentId: String, approved: Boolean) -> Unit,
     val onStory: (contentId: String, libraryId: Int?) -> Unit,
@@ -80,8 +83,9 @@ class ItemRoutes(
 )
 
 /**
- * Gives [content] a way to open any item, asking for the grown-ups' PIN first
- * when films need it.
+ * Gives [content] two ways to open an item: `open` goes to a show's page or
+ * anything else's own page, and `play` starts it straight away (for Keep
+ * watching), asking for the grown-ups' PIN first when films need it.
  */
 @Composable
 fun OpensItems(
@@ -89,33 +93,41 @@ fun OpensItems(
     settings: KidsSettings,
     isPin: (String) -> Boolean,
     onOpened: (KidsItem) -> Unit = {},
-    content: @Composable (open: (KidsItem) -> Unit) -> Unit,
+    content: @Composable (open: (KidsItem) -> Unit, play: (KidsItem) -> Unit) -> Unit,
 ) {
     var gateFor by remember { mutableStateOf<KidsItem?>(null) }
     val open: (KidsItem) -> Unit = { item ->
         onOpened(item)
-        when (item.kind) {
-            ItemKind.Show -> routes.onShow(item.id, item.libraryId)
-            ItemKind.Episode -> routes.onWatch(item.id, false)
-            ItemKind.Story -> routes.onStory(item.id, item.libraryId)
-            ItemKind.Song -> routes.onSong(item.id)
-            ItemKind.Film -> if (settings.films == FilmRule.AskGrownUp) gateFor = item else routes.onWatch(item.id, false)
-        }
+        if (item.kind == ItemKind.Show) routes.onShow(item.id, item.libraryId) else routes.onInfo(item)
+    }
+    val play: (KidsItem) -> Unit = { item ->
+        onOpened(item)
+        if (settings.locks(item)) gateFor = item else routes.play(item, approved = false)
     }
     Box(Modifier.fillMaxSize()) {
-        content(open)
+        content(open, play)
         gateFor?.let { film ->
             GrownUpsGate(
                 isPin = isPin,
                 onPassed = {
                     gateFor = null
-                    routes.onWatch(film.id, true)
+                    routes.play(film, approved = true)
                 },
                 onDismiss = { gateFor = null },
                 title = stringResource(R.string.gate_film_title),
                 subtitle = stringResource(R.string.gate_film_subtitle),
             )
         }
+    }
+}
+
+/** Starts [item]: a show opens its page, as it has no one thing to play. */
+fun ItemRoutes.play(item: KidsItem, approved: Boolean) {
+    when (item.kind) {
+        ItemKind.Show -> onShow(item.id, item.libraryId)
+        ItemKind.Episode, ItemKind.Film -> onWatch(item.id, approved)
+        ItemKind.Story -> onStory(item.id, item.libraryId)
+        ItemKind.Song -> onSong(item.id)
     }
 }
 
@@ -175,6 +187,8 @@ fun ItemRow(
     onHeading: (KidsRow, String) -> Unit,
     onItem: (KidsItem) -> Unit,
     modifier: Modifier = Modifier,
+    /** What a tap on a card does: Keep watching plays straight away. */
+    onPlay: (KidsItem) -> Unit = onItem,
     start: Dp = 36.dp,
 ) {
     val name = row.name()
@@ -187,7 +201,7 @@ fun ItemRow(
         ) {
             items(row.items, key = { it.id }) { item ->
                 if (row.style == RowStyle.Cards) {
-                    KeepCard(item, locked = settings.locks(item), onClick = { onItem(item) })
+                    KeepCard(item, locked = settings.locks(item), onClick = { onPlay(item) })
                 } else {
                     ItemTile(item, locked = settings.locks(item), onClick = { onItem(item) })
                 }
@@ -222,32 +236,34 @@ fun RowHeading(icon: ImageVector, title: String, onClick: (() -> Unit)?, modifie
 }
 
 /**
- * One picture with its name underneath. Shows are round; films, stories and
- * songs are rounded squares with a little badge saying which; an episode is
- * a wide picture with its number.
+ * One picture with its name underneath, in the picture's own shape so none of
+ * it is cut off: shows and films are tall posters, stories and songs square
+ * covers, an episode a wide picture with its number. All are [height] tall,
+ * so a row lines up; a little badge says what kind each one is.
  */
 @Composable
-fun ItemTile(item: KidsItem, onClick: () -> Unit, modifier: Modifier = Modifier, size: Dp = 150.dp, locked: Boolean = false) {
+fun ItemTile(item: KidsItem, onClick: () -> Unit, modifier: Modifier = Modifier, height: Dp = TILE_HEIGHT, locked: Boolean = false) {
     val wide = item.kind == ItemKind.Episode
-    val width = if (wide) size * 1.6f else size
-    val shape = if (item.kind == ItemKind.Show) CircleShape else RoundedCornerShape(size * 0.18f)
+    val width = item.kind.tileWidth(height)
+    val shape = RoundedCornerShape(22.dp)
     val description = item.episodeNumber?.takeIf { wide }?.let { stringResource(R.string.home_card_episode, item.title, it) }
         ?: item.title
     Column(
         modifier = modifier
             .width(width)
-            .clip(RoundedCornerShape(24.dp))
             .clickable(role = Role.Button, onClickLabel = item.title, onClick = onClick)
             .semantics { contentDescription = description },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(Modifier.width(width).height(size)) {
+        Box(Modifier.width(width).height(height)) {
+            // An episode's wide picture where it has one, as its frame is wide.
+            val wideArt = item.wideArtUrl?.takeIf { wide }
             KidsArt(
-                url = item.artUrl,
-                thumbhash = item.thumbhash,
+                url = wideArt ?: item.artUrl,
+                thumbhash = if (wideArt != null) item.wideThumbhash else item.thumbhash,
                 kind = item.kind.artwork(),
-                modifier = Modifier.fillMaxSize().clip(shape).border(5.dp, KidsColors.White, shape),
+                modifier = Modifier.fillMaxSize().clip(shape).border(4.dp, KidsColors.White, shape),
             )
             if (wide && item.progress > 0.01f) {
                 KidsProgressBar(
@@ -258,7 +274,7 @@ fun ItemTile(item: KidsItem, onClick: () -> Unit, modifier: Modifier = Modifier,
             }
             when {
                 wide -> item.episodeNumber?.let { NumberBadge(it, Modifier.align(Alignment.TopStart).padding(10.dp), size = 40.dp) }
-                item.kind != ItemKind.Show -> KindBadge(item.kind, Modifier.align(Alignment.BottomEnd).offsetBadge())
+                else -> KindBadge(item.kind, Modifier.align(Alignment.BottomEnd).offsetBadge())
             }
             if (locked) LockBadge(Modifier.align(Alignment.TopStart).offsetBadge())
         }
@@ -269,9 +285,43 @@ fun ItemTile(item: KidsItem, onClick: () -> Unit, modifier: Modifier = Modifier,
             textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth().height(52.dp),
+            // A name may spill a little into the gaps either side, so a tall poster's narrow width doesn't split a word.
+            modifier = Modifier.requiredWidth(width + 20.dp).height(52.dp),
         )
     }
+}
+
+/** How tall a picture is in a row. */
+val TILE_HEIGHT: Dp = 190.dp
+
+/** The shape of each kind's picture, width over height. */
+fun ItemKind.aspect(): Float = when (this) {
+    ItemKind.Show, ItemKind.Film -> 2f / 3f
+    ItemKind.Story, ItemKind.Song -> 1f
+    ItemKind.Episode -> 16f / 9f
+}
+
+fun ItemKind.tileWidth(height: Dp): Dp = height * aspect()
+
+/**
+ * Lays [items] out in lines no wider than [width], keeping their order. The
+ * pictures differ in width, so each line takes as many as fit.
+ */
+fun packLines(items: List<KidsItem>, width: Dp, height: Dp, gap: Dp): List<List<KidsItem>> {
+    val lines = mutableListOf<MutableList<KidsItem>>()
+    var used = 0.dp
+    for (item in items) {
+        val itemWidth = item.kind.tileWidth(height)
+        val line = lines.lastOrNull()
+        if (line != null && used + gap + itemWidth <= width) {
+            line += item
+            used += gap + itemWidth
+        } else {
+            lines += mutableListOf(item)
+            used = itemWidth
+        }
+    }
+    return lines
 }
 
 private fun Modifier.offsetBadge(): Modifier = padding(4.dp)
@@ -280,6 +330,7 @@ private fun Modifier.offsetBadge(): Modifier = padding(4.dp)
 @Composable
 private fun KindBadge(kind: ItemKind, modifier: Modifier = Modifier) {
     val icon = when (kind) {
+        ItemKind.Show -> Icons.Rounded.Tv
         ItemKind.Film -> Icons.Rounded.Movie
         ItemKind.Story -> Icons.AutoMirrored.Rounded.MenuBook
         ItemKind.Song -> Icons.Rounded.MusicNote
@@ -325,7 +376,6 @@ fun KeepCard(item: KidsItem, onClick: () -> Unit, modifier: Modifier = Modifier,
                 Brush.verticalGradient(0.4f to Color.Transparent, 1f to KidsColors.Night.copy(alpha = 0.88f)),
             ),
         )
-        PlayDisc(84.dp, Modifier.align(Alignment.Center))
         if (item.upNext) {
             Text(
                 stringResource(R.string.row_next),
@@ -353,7 +403,7 @@ fun KeepCard(item: KidsItem, onClick: () -> Unit, modifier: Modifier = Modifier,
     }
 }
 
-/** The yellow play button that sits on a card. */
+/** The yellow play button. */
 @Composable
 fun PlayDisc(size: Dp, modifier: Modifier = Modifier) {
     Box(
@@ -370,5 +420,3 @@ fun ItemKind.artwork(): DefaultArtworkKind = when (this) {
     ItemKind.Song, ItemKind.Story -> DefaultArtworkKind.Audiobook
 }
 
-/** How many tiles of [tile] width fit across [width], with [gap] between. */
-fun columnsFor(width: Dp, tile: Dp, gap: Dp): Int = ((width + gap) / (tile + gap)).toInt().coerceAtLeast(1)

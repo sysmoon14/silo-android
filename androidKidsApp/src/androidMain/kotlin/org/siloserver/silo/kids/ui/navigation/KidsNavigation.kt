@@ -31,6 +31,10 @@ import org.siloserver.silo.kids.ui.grownups.DownloadsScreen
 import org.siloserver.silo.kids.ui.grownups.GrownUpsScreen
 import org.siloserver.silo.kids.ui.home.HomeRoutes
 import org.siloserver.silo.kids.ui.home.HomeScreen
+import org.siloserver.silo.kids.ui.info.InfoScreen
+import org.siloserver.silo.kids.ui.info.InfoViewModel
+import org.siloserver.silo.kids.data.ItemKind
+import org.siloserver.silo.kids.data.KidsRowCache
 import org.siloserver.silo.kids.ui.player.PlayerScreen
 import org.siloserver.silo.kids.ui.player.PlayerViewModel
 import org.siloserver.silo.kids.ui.setup.ChoosePinScreen
@@ -63,6 +67,8 @@ object KidsRoute {
     private const val LIBRARY = "libraryId"
     const val SHOW = "show/{${ShowViewModel.ARG_SERIES}}?$LIBRARY={$LIBRARY}"
     const val STORY = "story/{contentId}?$LIBRARY={$LIBRARY}"
+    const val INFO = "info/{${InfoViewModel.ARG_CONTENT}}?${InfoViewModel.ARG_KIND}={${InfoViewModel.ARG_KIND}}" +
+        "&$LIBRARY={$LIBRARY}"
     const val PLAYER = "player/{${PlayerViewModel.ARG_CONTENT}}" +
         "?${PlayerViewModel.ARG_APPROVED}={${PlayerViewModel.ARG_APPROVED}}" +
         "&${PlayerViewModel.ARG_AUDIO}={${PlayerViewModel.ARG_AUDIO}}"
@@ -73,6 +79,9 @@ object KidsRoute {
     fun story(contentId: String, libraryId: Int?): String =
         "story/${Uri.encode(contentId)}" + libraryId?.let { "?$LIBRARY=$it" }.orEmpty()
 
+    fun info(contentId: String, kind: ItemKind, libraryId: Int?): String =
+        "info/${Uri.encode(contentId)}?${InfoViewModel.ARG_KIND}=${kind.name}" + libraryId?.let { "&$LIBRARY=$it" }.orEmpty()
+
     fun row(key: String, page: KidsPage, title: String?): String =
         "row/${Uri.encode(key)}?${RowViewModel.ARG_PAGE}=${page.name}" +
             title?.let { "&${RowViewModel.ARG_TITLE}=${Uri.encode(it)}" }.orEmpty()
@@ -82,7 +91,8 @@ object KidsRoute {
 
     /** The child's own screens: where the tablet should be held in the app. */
     fun isChildSide(route: String?): Boolean =
-        route == HOME || route == SHOW || route == STORY || route == PLAYER || route == SEARCH || route == ROW
+        route == HOME || route == SHOW || route == STORY || route == PLAYER || route == SEARCH || route == ROW ||
+            route == INFO
 }
 
 /**
@@ -99,6 +109,7 @@ fun KidsNavigation(startDestination: String, navController: NavHostController = 
     val tokenManager: TokenManager = koinInject()
     val profileRecovery: ProfileVerificationRecovery = koinInject()
     val controls = LocalTabletControls.current
+    val rowCache: KidsRowCache = koinInject()
 
     // The server ended the sign-in, or stopped accepting the profile: back to that step.
     LaunchedEffect(tokenManager) {
@@ -125,6 +136,10 @@ fun KidsNavigation(startDestination: String, navController: NavHostController = 
     val itemRoutes = remember(navController) {
         ItemRoutes(
             onShow = { id, library -> navController.navigate(KidsRoute.show(id, library)) },
+            onInfo = { item ->
+                rowCache.keep(item)
+                navController.navigate(KidsRoute.info(item.id, item.kind, item.libraryId))
+            },
             onWatch = { id, approved -> navController.navigate(KidsRoute.player(id, approved = approved)) },
             onStory = { id, library -> navController.navigate(KidsRoute.story(id, library)) },
             onSong = { id -> navController.navigate(KidsRoute.player(id, audio = true)) },
@@ -161,6 +176,17 @@ fun KidsNavigation(startDestination: String, navController: NavHostController = 
         }
         composable(KidsRoute.SEARCH) {
             SearchScreen(
+                viewModel = koinViewModel(),
+                routes = itemRoutes,
+                onBack = { navController.popBackStack() },
+                onGrownUps = toGrownUps,
+            )
+        }
+        composable(
+            KidsRoute.INFO,
+            arguments = listOf(optional(InfoViewModel.ARG_KIND), optional("libraryId")),
+        ) {
+            InfoScreen(
                 viewModel = koinViewModel(),
                 routes = itemRoutes,
                 onBack = { navController.popBackStack() },
