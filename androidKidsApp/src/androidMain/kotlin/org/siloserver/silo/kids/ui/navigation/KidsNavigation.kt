@@ -71,7 +71,8 @@ object KidsRoute {
         "&$LIBRARY={$LIBRARY}"
     const val PLAYER = "player/{${PlayerViewModel.ARG_CONTENT}}" +
         "?${PlayerViewModel.ARG_APPROVED}={${PlayerViewModel.ARG_APPROVED}}" +
-        "&${PlayerViewModel.ARG_AUDIO}={${PlayerViewModel.ARG_AUDIO}}"
+        "&${PlayerViewModel.ARG_AUDIO}={${PlayerViewModel.ARG_AUDIO}}" +
+        "&${PlayerViewModel.ARG_FROM_START}={${PlayerViewModel.ARG_FROM_START}}"
 
     fun show(seriesId: String, libraryId: Int?): String =
         "show/${Uri.encode(seriesId)}" + libraryId?.let { "?$LIBRARY=$it" }.orEmpty()
@@ -86,8 +87,9 @@ object KidsRoute {
         "row/${Uri.encode(key)}?${RowViewModel.ARG_PAGE}=${page.name}" +
             title?.let { "&${RowViewModel.ARG_TITLE}=${Uri.encode(it)}" }.orEmpty()
 
-    fun player(contentId: String, approved: Boolean = false, audio: Boolean = false): String =
-        "player/${Uri.encode(contentId)}?${PlayerViewModel.ARG_APPROVED}=$approved&${PlayerViewModel.ARG_AUDIO}=$audio"
+    fun player(contentId: String, approved: Boolean = false, audio: Boolean = false, fromStart: Boolean = false): String =
+        "player/${Uri.encode(contentId)}?${PlayerViewModel.ARG_APPROVED}=$approved&${PlayerViewModel.ARG_AUDIO}=$audio" +
+            "&${PlayerViewModel.ARG_FROM_START}=$fromStart"
 
     /** The child's own screens: where the tablet should be held in the app. */
     fun isChildSide(route: String?): Boolean =
@@ -140,7 +142,9 @@ fun KidsNavigation(startDestination: String, navController: NavHostController = 
                 rowCache.keep(item)
                 navController.navigate(KidsRoute.info(item.id, item.kind, item.libraryId))
             },
-            onWatch = { id, approved -> navController.navigate(KidsRoute.player(id, approved = approved)) },
+            onWatch = { id, approved, fromStart ->
+                navController.navigate(KidsRoute.player(id, approved = approved, fromStart = fromStart))
+            },
             onStory = { id, library -> navController.navigate(KidsRoute.story(id, library)) },
             onSong = { id -> navController.navigate(KidsRoute.player(id, audio = true)) },
         )
@@ -202,7 +206,11 @@ fun KidsNavigation(startDestination: String, navController: NavHostController = 
         }
         composable(
             KidsRoute.PLAYER,
-            arguments = listOf(optional(PlayerViewModel.ARG_APPROVED), optional(PlayerViewModel.ARG_AUDIO)),
+            arguments = listOf(
+                optional(PlayerViewModel.ARG_APPROVED),
+                optional(PlayerViewModel.ARG_AUDIO),
+                optional(PlayerViewModel.ARG_FROM_START),
+            ),
         ) {
             PlayerScreen(
                 viewModel = koinViewModel(),

@@ -134,6 +134,9 @@
     <string name="show_play">Play</string>
     <string name="info_listen">Listen</string>
     <string name="info_play_locked">Play: a grown-up enters the PIN first</string>
+    <string name="info_carry_on">Carry on</string>
+    <string name="info_from_start">From the start</string>
+    <string name="info_from_start_locked">From the start: a grown-up enters the PIN first</string>
     <string name="info_more">More like this</string>
     <string name="info_next_film">Next film</string>
     <string name="show_season">Season %1$d</string>
@@ -150,6 +153,7 @@
 
     <!-- Watching -->
     <string name="player_play">Play</string>
+    <string name="player_scrub">How far through: drag the ball to move</string>
     <string name="player_pause">Pause</string>
     <string name="player_back_ten">Back ten seconds</string>
     <string name="player_next">Next episode</string>

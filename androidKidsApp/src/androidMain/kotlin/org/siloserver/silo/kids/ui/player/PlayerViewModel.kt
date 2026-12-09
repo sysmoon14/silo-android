@@ -16,6 +16,10 @@ import org.siloserver.silo.common.player.FinalPlaybackPositionWriter
 import org.siloserver.silo.common.player.PlaybackSessionLifecycle
 import org.siloserver.silo.common.player.PlaybackSessionManager
 import org.siloserver.silo.common.player.VideoPlayerMediaSpec
+import org.siloserver.silo.common.player.trickplay.trickplayPreviews
+import org.siloserver.silo.common.player.trickplay.trickplayTarget
+import androidx.compose.ui.graphics.ImageBitmap
+import org.siloserver.silo.playback.trickplay.TrickplayManifestSource
 import org.siloserver.silo.common.player.seek.sourcePositionForPlayer
 import org.siloserver.silo.common.player.video.VideoPlaybackSessionCoordinator
 import org.siloserver.silo.common.player.video.VideoPlaybackStartRequest
@@ -92,8 +96,15 @@ class PlayerViewModel(
     private val settings: KidsSettingsStore,
     private val budget: BudgetMonitor,
     private val ledger: WatchLedger,
+    manifests: TrickplayManifestSource,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
+    /** Pictures for the scrub bar, cut from the server's seek-bar previews of the file being streamed. */
+    private val previews = trickplayPreviews(manifests, viewModelScope)
+
+    /** The picture at the point a finger is dragging to; null when not dragging or there is none. */
+    val thumbnail: StateFlow<ImageBitmap?> = previews.thumbnail
+
     private val firstContentId: String = checkNotNull(savedStateHandle[ARG_CONTENT])
     private val audioOnly: Boolean = savedStateHandle.get<String>(ARG_AUDIO) == "true"
 
@@ -157,6 +168,12 @@ class PlayerViewModel(
     fun isPin(pin: String): Boolean = settings.isPin(pin)
 
     fun lock() = _uiState.update { it.copy(locked = true) }
+
+    /** A finger is on the scrub bar at [playerSeconds] (the player's own clock), or has let go. */
+    fun preview(playerSeconds: Double?) {
+        val timeline = now?.timeline
+        previews.show(playerSeconds?.let { timeline?.sourcePositionForPlayer(it) ?: it })
+    }
 
     fun unlock() = _uiState.update { it.copy(locked = false) }
 
@@ -255,6 +272,7 @@ class PlayerViewModel(
 
     /** Plays the copy on the tablet: no server, so it works in the car. */
     private suspend fun playSaved(saved: SavedItem, fromStart: Boolean, approved: Boolean) {
+        previews.bind(null)
         val counting = counting(approved, film = saved.seriesId == null)
         val uri = saved.uri ?: return fail(offline = false)
         val duration = saved.durationSeconds ?: 0.0
@@ -323,6 +341,15 @@ class PlayerViewModel(
                     return
                 }
                 val plan = result.playbackPlan
+                // Offline and local files have no previews; the bar still moves, without pictures.
+                previews.bind(
+                    trickplayTarget(
+                        contentId = result.contentId,
+                        fileId = result.fileId ?: result.mediaFileId,
+                        versions = result.versions,
+                        streaming = sessionId != null,
+                    ),
+                )
                 begin(
                     Now(
                         contentId = result.contentId,

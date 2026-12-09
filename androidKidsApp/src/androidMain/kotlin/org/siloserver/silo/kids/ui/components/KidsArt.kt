@@ -93,6 +93,7 @@ fun KidsProgressBar(
     modifier: Modifier = Modifier,
     height: Dp = 12.dp,
     track: Color = KidsColors.White.copy(alpha = 0.28f),
+    fill: Color = KidsColors.Yellow,
 ) {
     Box(modifier.height(height).clip(CircleShape).background(track)) {
         Box(
@@ -100,7 +101,7 @@ fun KidsProgressBar(
                 .fillMaxHeight()
                 .fillMaxWidth(progress.coerceIn(0f, 1f))
                 .clip(CircleShape)
-                .background(KidsColors.Yellow),
+                .background(fill),
         )
     }
 }

@@ -7,6 +7,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import org.junit.Test
@@ -323,6 +325,55 @@ class KidsScreensTest : ScreenTest() {
         }
         composeRule.onNodeWithContentDescription("Pause").assertIsDisplayed()
         save("8-player")
+    }
+
+    @Test
+    fun player_showsAPictureWhileDraggingTheBar() {
+        var scrubbed: Float? = null
+        var seekTo: Float? = null
+        // A stand-in for a seek-bar picture: sky over grass.
+        val still = android.graphics.Bitmap.createBitmap(320, 180, android.graphics.Bitmap.Config.ARGB_8888).apply {
+            android.graphics.Canvas(this).apply {
+                drawColor(android.graphics.Color.rgb(143, 208, 245))
+                drawRect(0f, 110f, 320f, 180f, android.graphics.Paint().apply { color = android.graphics.Color.rgb(98, 181, 74) })
+            }
+        }.asImageBitmap()
+        show {
+            PlayerContent(
+                state = PlayerUiState(stage = PlayerStage.Playing, title = "Frozen"),
+                playing = true, buffering = false, progress = 0.3f, durationMs = 102 * 60_000L, thumbnail = still,
+                actions = PlayerActions(
+                    {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
+                    onScrub = { scrubbed = it },
+                    onSeek = { seekTo = it },
+                ),
+            )
+        }
+        val bar = composeRule.onNodeWithContentDescription("How far through: drag the ball to move")
+        bar.performTouchInput {
+            down(centerLeft + androidx.compose.ui.geometry.Offset(width * 0.3f, 0f))
+            moveBy(androidx.compose.ui.geometry.Offset(width * 0.25f, 0f))
+            moveBy(androidx.compose.ui.geometry.Offset(width * 0.05f, 0f))
+        }
+        assertEquals(true, (scrubbed ?: 0f) > 0.5f)
+        save("8-player-scrub")
+        bar.performTouchInput { up() }
+        assertEquals(true, (seekTo ?: 0f) > 0.5f)
+    }
+
+    @Test
+    fun info_offersCarryOnOrFromTheStart() {
+        var fromStart: Boolean? = null
+        show {
+            InfoContent(
+                state = InfoUiState(item = FILMS[0], loading = false, info = FROZEN.copy(progress = 0.4f), status = status(watchedMinutes = 20)),
+                onBack = {}, onPlay = { fromStart = it }, onGrownUps = {},
+            )
+        }
+        composeRule.onNodeWithContentDescription("Carry on").assertIsDisplayed()
+        save("16-info-carry-on")
+        composeRule.onNodeWithContentDescription("From the start").performClick()
+        assertEquals(true, fromStart)
     }
 
     @Test

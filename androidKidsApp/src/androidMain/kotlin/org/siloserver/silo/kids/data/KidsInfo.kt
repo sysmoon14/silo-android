@@ -21,6 +21,8 @@ data class KidsInfo(
     val backdrop: KidsPicture? = null,
     /** The tall (or square) cover. */
     val cover: KidsPicture? = null,
+    /** How far through they got, from 0 to 1; 0 when not started or already watched. */
+    val progress: Float = 0f,
 )
 
 /** Turns a server item into its page. */
@@ -42,8 +44,18 @@ internal fun ItemDetail.toInfo(kind: ItemKind): KidsInfo {
         logoUrl = logoUrl?.takeIf { it.isNotBlank() && kind == ItemKind.Film },
         backdrop = backdrop,
         cover = cover,
+        progress = progressOf(userData?.played == true, userData?.positionSeconds, userData?.durationSeconds ?: versions.firstOrNull()?.duration),
     )
 }
+
+/** Part-way through: past the first half minute and not finished. */
+internal fun progressOf(played: Boolean, positionSeconds: Double?, durationSeconds: Double?): Float {
+    if (played || positionSeconds == null || durationSeconds == null || durationSeconds <= 0) return 0f
+    if (positionSeconds < STARTED_SECONDS) return 0f
+    return (positionSeconds / durationSeconds).toFloat().takeIf { it < 0.98f }?.coerceIn(0f, 1f) ?: 0f
+}
+
+private const val STARTED_SECONDS = 30.0
 
 private fun picture(url: String?, thumbhash: String?, aspect: Float): KidsPicture? =
     url?.takeIf { it.isNotBlank() }?.let { KidsPicture(it, thumbhash, aspect) }

@@ -1,5 +1,20 @@
 package org.siloserver.silo.kids.ui.player
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import android.app.Activity
 import android.content.ComponentName
 import android.view.WindowManager
@@ -129,6 +144,8 @@ fun PlayerScreen(
     var playing by remember { mutableStateOf(false) }
     var buffering by remember { mutableStateOf(true) }
     var progress by remember { mutableFloatStateOf(0f) }
+    var durationMs by remember { mutableLongStateOf(0L) }
+    val thumbnail by viewModel.thumbnail.collectAsStateWithLifecycle()
     var gate by remember { mutableStateOf(false) }
     val stage by rememberUpdatedState(state.stage)
 
@@ -209,6 +226,7 @@ fun PlayerScreen(
             val position = target.currentPosition
             val duration = target.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
             if (duration > 0) progress = (position.toFloat() / duration).coerceIn(0f, 1f)
+            durationMs = duration
             viewModel.tick(position, duration, target.isPlaying)
         }
     }
@@ -253,6 +271,8 @@ fun PlayerScreen(
             playing = playing,
             buffering = buffering || !connected || player == null,
             progress = progress,
+            durationMs = durationMs,
+            thumbnail = thumbnail,
             actions = PlayerActions(
                 onExit = onExit,
                 onPlayPause = { player?.let { if (it.isPlaying) it.pause() else it.play() } },
@@ -265,6 +285,14 @@ fun PlayerScreen(
                 onRetry = viewModel::retry,
                 onGrownUps = { gate = true },
                 onQuickOnes = onQuickOnes,
+                onScrub = { fraction -> viewModel.preview(fraction?.let { it * durationMs / 1000.0 }) },
+                onSeek = { fraction ->
+                    player?.let {
+                        val duration = it.duration.takeIf { d -> d != C.TIME_UNSET && d > 0 } ?: return@let
+                        it.seekTo((fraction * duration).toLong())
+                        progress = fraction
+                    }
+                },
             ),
         )
         if (gate) {
@@ -293,6 +321,10 @@ class PlayerActions(
     val onGrownUps: () -> Unit,
     /** From "too long for today": the row of short things. */
     val onQuickOnes: () -> Unit = {},
+    /** A finger on the scrub bar, how far along (0 to 1), or null once it lets go. */
+    val onScrub: (Float?) -> Unit = {},
+    /** The finger let go here: play from this point. */
+    val onSeek: (Float) -> Unit = {},
 )
 
 /** Everything drawn over the picture. */
@@ -303,10 +335,12 @@ fun PlayerContent(
     buffering: Boolean,
     progress: Float,
     actions: PlayerActions,
+    durationMs: Long = 0L,
+    thumbnail: ImageBitmap? = null,
 ) {
     when (state.stage) {
         PlayerStage.Loading -> Box(Modifier.fillMaxSize().background(Color.Black)) { Spinner(Modifier.align(Alignment.Center)) }
-        PlayerStage.Playing -> Watching(state, playing, buffering, progress, actions)
+        PlayerStage.Playing -> Watching(state, playing, buffering, progress, durationMs, thumbnail, actions)
         PlayerStage.WhatNext -> WhatNext(state, actions)
         PlayerStage.TimesUp -> TimesUpContent(
             reason = state.stopReason ?: org.siloserver.silo.kids.limits.StopReason.OutOfTime,
@@ -324,7 +358,15 @@ private fun Spinner(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun Watching(state: PlayerUiState, playing: Boolean, buffering: Boolean, progress: Float, actions: PlayerActions) {
+private fun Watching(
+    state: PlayerUiState,
+    playing: Boolean,
+    buffering: Boolean,
+    progress: Float,
+    durationMs: Long,
+    thumbnail: ImageBitmap?,
+    actions: PlayerActions,
+) {
     val feedback = LocalKidsFeedback.current
     // Shown at the start so a grown-up sees where the buttons are, then they get out of the way.
     var controls by remember { mutableStateOf(true) }
@@ -448,20 +490,180 @@ private fun Watching(state: PlayerUiState, playing: Boolean, buffering: Boolean,
                         Spacer(Modifier.size(104.dp))
                     }
                 }
-                // How far through: a picture of time, not a control. A slider is too easy to drag by accident.
+                // How far through. Dragging the yellow ball moves through it, with a picture of where it lands;
+                // a tap alone does nothing, so a stray hand doesn't jump the film.
                 Row(
                     modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(18.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     state.episodeNumber?.let { NumberBadge(it, size = 52.dp) }
-                    KidsProgressBar(progress, Modifier.weight(1f), height = 16.dp)
+                    ScrubBar(
+                        progress = progress,
+                        durationMs = durationMs,
+                        thumbnail = thumbnail,
+                        onScrub = { fraction ->
+                            actions.onScrub(fraction)
+                            touches++
+                        },
+                        onSeek = { fraction ->
+                            feedback.tap()
+                            actions.onSeek(fraction)
+                            touches++
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
                     state.next?.let { NumberBadge(it.episodeNumber, size = 52.dp, container = KidsColors.Panel, content = KidsColors.White) }
                 }
             }
         }
     }
 }
+
+/**
+ * The time bar, with a ball to drag. While a finger drags, a picture of
+ * that moment and its time float above it; letting go plays from there.
+ */
+@Composable
+private fun ScrubBar(
+    progress: Float,
+    durationMs: Long,
+    thumbnail: ImageBitmap?,
+    onScrub: (Float?) -> Unit,
+    onSeek: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    val shown = dragging ?: progress
+    val canScrub = durationMs > 0
+    val description = stringResource(R.string.player_scrub)
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier.height(BALL)) {
+        val width = constraints.maxWidth.toFloat()
+        val ball = with(density) { BALL.toPx() }
+        fun at(x: Float) = ((x - ball / 2) / (width - ball).coerceAtLeast(1f)).coerceIn(0f, 1f)
+        Box(
+            Modifier
+                .fillMaxSize()
+                .semantics {
+                    contentDescription = description
+                    progressBarRangeInfo = ProgressBarRangeInfo(shown, 0f..1f)
+                    if (canScrub) {
+                        setProgress { target ->
+                            onSeek(target.coerceIn(0f, 1f))
+                            true
+                        }
+                    }
+                }
+                .pointerInput(canScrub) {
+                    if (!canScrub) return@pointerInput
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            dragging = at(offset.x)
+                            onScrub(dragging)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            dragging = at(change.position.x)
+                            onScrub(dragging)
+                        },
+                        onDragEnd = {
+                            dragging?.let(onSeek)
+                            dragging = null
+                            onScrub(null)
+                        },
+                        onDragCancel = {
+                            dragging = null
+                            onScrub(null)
+                        },
+                    )
+                },
+        ) {
+            KidsProgressBar(
+                shown,
+                Modifier.align(Alignment.CenterStart).fillMaxWidth().padding(horizontal = BALL / 2),
+                height = 16.dp,
+            )
+            if (canScrub) {
+                Box(
+                    Modifier
+                        .align(Alignment.CenterStart)
+                        .offset { IntOffset(((width - ball) * shown).roundToInt(), 0) }
+                        .size(BALL)
+                        .shadow(8.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(KidsColors.Yellow)
+                        .border(5.dp, KidsColors.White, CircleShape),
+                )
+            }
+        }
+        val target = dragging
+        if (target != null) {
+            ScrubPreview(
+                thumbnail = thumbnail,
+                time = clockText(target * durationMs),
+                centreX = ball / 2 + (width - ball) * target,
+                barWidth = width,
+            )
+        }
+    }
+}
+
+/** The picture of the moment being dragged to, centred over the ball and kept on screen. */
+@Composable
+private fun ScrubPreview(thumbnail: ImageBitmap?, time: String, centreX: Float, barWidth: Float) {
+    val density = LocalDensity.current
+    val shape = RoundedCornerShape(18.dp)
+    val cardWidth = if (thumbnail != null) PREVIEW_WIDTH else 120.dp
+    val cardPx = with(density) { cardWidth.toPx() }
+    Column(
+        modifier = Modifier
+            .offset {
+                val x = (centreX - cardPx / 2).coerceIn(0f, (barWidth - cardPx).coerceAtLeast(0f))
+                IntOffset(x.roundToInt(), 0)
+            }
+            .wrapContentHeight(align = Alignment.Bottom, unbounded = true)
+            .offset(y = -(BALL + 10.dp))
+            .width(cardWidth),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (thumbnail != null) {
+            Image(
+                thumbnail,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .shadow(12.dp, shape)
+                    .clip(shape)
+                    .border(5.dp, KidsColors.White, shape),
+            )
+        }
+        Text(
+            time,
+            style = KidsType.Label,
+            color = KidsColors.White,
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(KidsColors.Night.copy(alpha = 0.8f))
+                .padding(horizontal = 14.dp, vertical = 4.dp),
+        )
+    }
+}
+
+/** 1:02:15 or 12:34, for the grown-up dragging. */
+private fun clockText(millis: Float): String {
+    val total = (millis / 1000).toInt().coerceAtLeast(0)
+    val hours = total / 3600
+    val minutes = total % 3600 / 60
+    val seconds = total % 60
+    return if (hours > 0) "%d:%02d:%02d".format(hours, minutes, seconds) else "%d:%02d".format(minutes, seconds)
+}
+
+private val BALL = 44.dp
+private val PREVIEW_WIDTH = 280.dp
 
 @Composable
 private fun Stars(status: BudgetStatus, modifier: Modifier = Modifier) {

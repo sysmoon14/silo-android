@@ -316,6 +316,7 @@ val kidsModule = module {
             settings = get(),
             budget = get(),
             ledger = get(),
+            manifests = get(),
             savedStateHandle = get(),
         )
     }

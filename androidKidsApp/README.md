@@ -54,7 +54,12 @@ The child's side:
   name and how long it is. A tick marks a watched episode; a yellow outline,
   progress bar and minutes left mark the one to carry on with.
 - **The player** has three buttons (back ten seconds, pause, next episode), a
-  row of stars for the time left, and a screen lock. When an episode ends,
+  row of stars for the time left, and a screen lock. Dragging the ball on the
+  bar moves through the film and shows a picture of where it will land; a tap
+  on the bar does nothing, so a stray finger cannot lose the place. Pictures
+  appear while streaming, not for saved downloads. A part-watched film or
+  episode offers "Carry on" or "From the start" on its page; "From the start"
+  goes through the same grown-up check as "Carry on". When an episode ends,
   "What next?" offers the next episode, the same one again, or Home. Nothing
   plays by itself unless a grown-up turns that on.
 - **Stories** are audiobooks, played through the audiobook player the phone

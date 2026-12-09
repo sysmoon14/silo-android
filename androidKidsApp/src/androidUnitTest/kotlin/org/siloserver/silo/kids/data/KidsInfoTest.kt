@@ -25,4 +25,13 @@ class KidsInfoTest {
         assertEquals(1f, info.cover?.aspect)
         assertNull(info.logoUrl)
     }
+
+    @Test
+    fun aFilmIsPartWatchedOnlyBetweenHalfAMinuteInAndNearlyTheEnd() {
+        assertEquals(0.5f, progressOf(played = false, positionSeconds = 3000.0, durationSeconds = 6000.0))
+        assertEquals(0f, progressOf(played = false, positionSeconds = 20.0, durationSeconds = 6000.0))
+        assertEquals(0f, progressOf(played = false, positionSeconds = 5990.0, durationSeconds = 6000.0))
+        assertEquals(0f, progressOf(played = true, positionSeconds = 3000.0, durationSeconds = 6000.0))
+        assertEquals(0f, progressOf(played = false, positionSeconds = null, durationSeconds = 6000.0))
+    }
 }

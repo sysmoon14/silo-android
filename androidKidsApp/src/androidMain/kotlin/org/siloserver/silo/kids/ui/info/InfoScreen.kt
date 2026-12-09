@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.CircularProgressIndicator
@@ -86,6 +87,7 @@ import org.siloserver.silo.kids.ui.browse.aspect
 import org.siloserver.silo.kids.ui.browse.locks
 import org.siloserver.silo.kids.ui.browse.play
 import org.siloserver.silo.kids.ui.components.KidsArt
+import org.siloserver.silo.kids.ui.components.KidsProgressBar
 import org.siloserver.silo.kids.ui.components.LocalKidsFeedback
 import org.siloserver.silo.kids.ui.components.NumberBadge
 import org.siloserver.silo.kids.ui.components.RoundButton
@@ -163,18 +165,22 @@ fun InfoScreen(viewModel: InfoViewModel, routes: ItemRoutes, onBack: () -> Unit,
         InfoContent(
             state = state,
             onBack = onBack,
-            onPlay = {
-                if (state.settings.locks(state.item)) gate = Gate.Film else routes.play(state.item, approved = false)
+            onPlay = { fromStart ->
+                if (state.settings.locks(state.item)) {
+                    gate = Gate.Film(fromStart)
+                } else {
+                    routes.play(state.item, approved = false, fromStart = fromStart)
+                }
             },
             onOpen = { item -> if (item.kind == ItemKind.Show) routes.onShow(item.id, item.libraryId) else routes.onInfo(item) },
             onGrownUps = { gate = Gate.GrownUps },
         )
-        when (gate) {
-            Gate.Film -> GrownUpsGate(
+        when (val shown = gate) {
+            is Gate.Film -> GrownUpsGate(
                 isPin = viewModel::isPin,
                 onPassed = {
                     gate = null
-                    routes.play(state.item, approved = true)
+                    routes.play(state.item, approved = true, fromStart = shown.fromStart)
                 },
                 onDismiss = { gate = null },
                 title = stringResource(R.string.gate_film_title),
@@ -193,13 +199,17 @@ fun InfoScreen(viewModel: InfoViewModel, routes: ItemRoutes, onBack: () -> Unit,
     }
 }
 
-private enum class Gate { Film, GrownUps }
+private sealed interface Gate {
+    data class Film(val fromStart: Boolean) : Gate
+
+    data object GrownUps : Gate
+}
 
 @Composable
 fun InfoContent(
     state: InfoUiState,
     onBack: () -> Unit,
-    onPlay: () -> Unit,
+    onPlay: (fromStart: Boolean) -> Unit,
     onGrownUps: () -> Unit,
     onOpen: (KidsItem) -> Unit = {},
 ) {
@@ -264,12 +274,13 @@ fun InfoContent(
                     info?.overview?.let {
                         Text(it, style = KidsType.Body, color = KidsColors.Soft, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     }
-                    PlayPill(
+                    PlayButtons(
                         kind = item.kind,
                         locked = state.settings.locks(item),
-                        onClick = {
+                        progress = info?.progress ?: 0f,
+                        onPlay = { fromStart ->
                             feedback.tap()
-                            onPlay()
+                            onPlay(fromStart)
                         },
                     )
                 }
@@ -349,11 +360,22 @@ private fun Facts(kind: ItemKind, minutes: Int?) {
     }
 }
 
-/** The one big yellow button. A film behind the PIN shows the padlock. */
+/**
+ * The big yellow button. Part-way through a film or episode it says "Carry
+ * on" over how far they got, with "From the start" beside it. A film behind
+ * the PIN shows the padlock.
+ */
 @Composable
-private fun PlayPill(kind: ItemKind, locked: Boolean, onClick: () -> Unit) {
+private fun PlayButtons(kind: ItemKind, locked: Boolean, progress: Float, onPlay: (fromStart: Boolean) -> Unit) {
     val listen = kind == ItemKind.Story
-    val label = stringResource(if (listen) R.string.info_listen else R.string.show_play)
+    val resumable = progress > 0f && (kind == ItemKind.Film || kind == ItemKind.Episode)
+    val label = stringResource(
+        when {
+            listen -> R.string.info_listen
+            resumable -> R.string.info_carry_on
+            else -> R.string.show_play
+        },
+    )
     val icon: ImageVector = when {
         locked -> Icons.Rounded.Lock
         listen -> Icons.Rounded.Headphones
@@ -361,20 +383,56 @@ private fun PlayPill(kind: ItemKind, locked: Boolean, onClick: () -> Unit) {
     }
     val description = if (locked) stringResource(R.string.info_play_locked) else label
     Row(
-        modifier = Modifier
-            .padding(top = 8.dp)
-            .width(320.dp)
-            .shadow(12.dp, CircleShape, clip = false)
-            .clip(CircleShape)
-            .background(KidsColors.Yellow)
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = description }
-            .padding(vertical = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+        Modifier.padding(top = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = KidsColors.OnYellow, modifier = Modifier.size(if (locked) 40.dp else 54.dp))
-        Text(label, style = KidsType.Title, color = KidsColors.OnYellow)
+        Column(
+            modifier = Modifier
+                .width(320.dp)
+                .shadow(12.dp, CircleShape, clip = false)
+                .clip(CircleShape)
+                .background(KidsColors.Yellow)
+                .clickable(role = Role.Button, onClick = { onPlay(false) })
+                .semantics { contentDescription = description }
+                .padding(vertical = if (resumable) 10.dp else 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(icon, contentDescription = null, tint = KidsColors.OnYellow, modifier = Modifier.size(if (locked) 40.dp else 54.dp))
+                Text(label, style = KidsType.Title, color = KidsColors.OnYellow)
+            }
+            if (resumable) {
+                KidsProgressBar(
+                    progress,
+                    Modifier.padding(top = 4.dp).width(200.dp),
+                    height = 10.dp,
+                    track = KidsColors.OnYellow.copy(alpha = 0.25f),
+                    fill = KidsColors.OnYellow,
+                )
+            }
+        }
+        if (resumable) {
+            val again = stringResource(R.string.info_from_start)
+            val againDescription = if (locked) stringResource(R.string.info_from_start_locked) else again
+            Row(
+                modifier = Modifier
+                    .shadow(8.dp, CircleShape, clip = false)
+                    .clip(CircleShape)
+                    .background(KidsColors.White)
+                    .clickable(role = Role.Button, onClick = { onPlay(true) })
+                    .semantics { contentDescription = againDescription }
+                    .padding(start = 18.dp, end = 24.dp, top = 14.dp, bottom = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.Replay, contentDescription = null, tint = KidsColors.OnYellow, modifier = Modifier.size(36.dp))
+                Text(again, style = KidsType.Button, color = KidsColors.OnYellow)
+            }
+        }
     }
 }
 

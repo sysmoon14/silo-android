@@ -80,8 +80,11 @@ class ItemRoutes(
     val onShow: (seriesId: String, libraryId: Int?) -> Unit,
     /** A film, episode, story or song's own page, with its pictures and a Play button. */
     val onInfo: (KidsItem) -> Unit,
-    /** [approved] is true when a grown-up has just entered the PIN for it. */
-    val onWatch: (contentId: String, approved: Boolean) -> Unit,
+    /**
+     * [approved] is true when a grown-up has just entered the PIN for it;
+     * [fromStart] plays it from the beginning instead of where they got to.
+     */
+    val onWatch: (contentId: String, approved: Boolean, fromStart: Boolean) -> Unit,
     val onStory: (contentId: String, libraryId: Int?) -> Unit,
     val onSong: (contentId: String) -> Unit,
 )
@@ -126,10 +129,10 @@ fun OpensItems(
 }
 
 /** Starts [item]: a show opens its page, as it has no one thing to play. */
-fun ItemRoutes.play(item: KidsItem, approved: Boolean) {
+fun ItemRoutes.play(item: KidsItem, approved: Boolean, fromStart: Boolean = false) {
     when (item.kind) {
         ItemKind.Show -> onShow(item.id, item.libraryId)
-        ItemKind.Episode, ItemKind.Film -> onWatch(item.id, approved)
+        ItemKind.Episode, ItemKind.Film -> onWatch(item.id, approved, fromStart)
         ItemKind.Story -> onStory(item.id, item.libraryId)
         ItemKind.Song -> onSong(item.id)
     }
