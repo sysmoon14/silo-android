@@ -290,6 +290,42 @@ class KidsRowCache {
     fun keep(item: KidsItem) = items.update { it + (item.id to item) }
 
     fun item(id: String): KidsItem? = items.value[id]
+
+    private val art = MutableStateFlow<Map<String, Art>>(emptyMap())
+
+    private data class Art(val wide: String?, val wideHash: String?, val logo: String?)
+
+    /**
+     * Remembers each item's wide picture and logo. Some lists the server
+     * sends (favourites, A to Z, search) leave them out; [fill] puts them
+     * back from wherever the same show or film turned up with them.
+     */
+    fun learn(items: Iterable<KidsItem>) {
+        val found = items.filter { it.wideArtUrl != null || it.logoUrl != null }
+        if (found.isEmpty()) return
+        art.update { known ->
+            known + found.map { item ->
+                val before = known[item.id]
+                item.id to Art(
+                    wide = item.wideArtUrl ?: before?.wide,
+                    wideHash = if (item.wideArtUrl != null) item.wideThumbhash else before?.wideHash,
+                    logo = item.logoUrl ?: before?.logo,
+                )
+            }
+        }
+    }
+
+    fun fill(item: KidsItem): KidsItem {
+        if (item.wideArtUrl != null && item.logoUrl != null) return item
+        val known = art.value[item.id] ?: return item
+        return item.copy(
+            wideArtUrl = item.wideArtUrl ?: known.wide,
+            wideThumbhash = if (item.wideArtUrl != null) item.wideThumbhash else known.wideHash,
+            logoUrl = item.logoUrl ?: known.logo,
+        )
+    }
+
+    fun fill(items: List<KidsItem>): List<KidsItem> = items.map(::fill)
 }
 
 /** What this tablet has opened most, for the Favourites row. */

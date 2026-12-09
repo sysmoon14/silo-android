@@ -32,10 +32,13 @@ The child's side:
   Stories each have a tab with their own rows and everything A to Z.
 - Tapping a row's name says it aloud and opens the whole row. Shows and films
   are round: the backdrop fills the circle and the logo sits whole on top, or
-  the name in the app's own letters where the server has no logo (search and
-  the A to Z lists never get one). Stories and songs are round covers, and
-  episodes wide pictures with their number. A small badge says which kind each
-  is. A Keep watching card plays straight away.
+  the name in the app's own letters where the server has no logo. Lists that
+  arrive without logos or backdrops (Favourites, search, A to Z) borrow them
+  from the server's rows when the same show or film appears there. An episode
+  in any row but Keep watching shows as its show's circle. Stories and songs
+  are round covers. A small badge says which kind each is. A Keep watching
+  card plays straight away, and its episodes are wide pictures with their
+  number.
 - **An item's own page** opens before a film, episode, story or song plays: its
   backdrop, cover, title (the film's logo when the server has one), how long
   it lasts, and a big Play button (Listen for a story). Along the bottom is a

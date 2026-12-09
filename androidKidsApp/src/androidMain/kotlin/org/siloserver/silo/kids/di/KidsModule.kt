@@ -295,7 +295,7 @@ val kidsModule = module {
             savedStateHandle = get(),
         )
     }
-    viewModel { SearchViewModel(catalog = get(), downloads = get(), settingsStore = get(), budget = get(), opened = get()) }
+    viewModel { SearchViewModel(catalog = get(), downloads = get(), settingsStore = get(), budget = get(), opened = get(), rowCache = get()) }
     viewModel { ShowViewModel(catalog = get(), downloads = get(), settings = get(), savedStateHandle = get()) }
     viewModel {
         PlayerViewModel(

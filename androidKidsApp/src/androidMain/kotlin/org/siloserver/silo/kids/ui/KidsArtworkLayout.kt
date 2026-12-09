@@ -19,10 +19,11 @@ class KidsArtworkLayout(
     override fun widths(surface: ArtworkSurface, cardScale: Float): ArtworkWidths {
         val scale = screenWidthPx() / STAGE_WIDTH
         return when (surface) {
-            // The keep-watching card, and the round show bubbles under it.
-            ArtworkSurface.HOME, ArtworkSurface.DISCOVER ->
-                ArtworkWidths.ofDp(scale, poster = HOME_POSTER, backdrop = HOME_BACKDROP)
-            ArtworkSurface.SIMILAR, ArtworkSurface.BROWSE -> ArtworkWidths.ofDp(scale, poster = HOME_POSTER)
+            // Keep watching cards, and the round tiles: a backdrop with the logo on it.
+            // Lists, search and favourites draw the same tiles, so they ask for the same sizes:
+            // a full-size backdrop for each tile is what made pictures slow to appear.
+            ArtworkSurface.HOME, ArtworkSurface.DISCOVER, ArtworkSurface.SIMILAR, ArtworkSurface.BROWSE ->
+                ArtworkWidths.ofDp(scale, poster = HOME_POSTER, backdrop = HOME_BACKDROP, logo = TILE_LOGO)
             // A show's page: its art fills the left half; its logo sits above Play.
             ArtworkSurface.DETAIL -> ArtworkWidths.ofDp(scale, poster = DETAIL_POSTER, backdrop = STAGE_WIDTH, logo = DETAIL_LOGO)
             ArtworkSurface.EPISODES, ArtworkSurface.SEASON_EPISODES -> ArtworkWidths.ofDp(scale, still = EPISODE_STILL)
@@ -31,7 +32,8 @@ class KidsArtworkLayout(
 
     private companion object {
         const val HOME_POSTER = 220f
-        const val HOME_BACKDROP = 640f
+        const val HOME_BACKDROP = 400f
+        const val TILE_LOGO = 200f
         const val DETAIL_POSTER = 420f
         const val DETAIL_LOGO = 420f
         const val EPISODE_STILL = 300f

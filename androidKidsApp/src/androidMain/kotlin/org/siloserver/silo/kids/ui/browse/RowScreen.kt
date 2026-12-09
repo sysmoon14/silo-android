@@ -108,7 +108,10 @@ class RowViewModel(
         _uiState.update { it.copy(loading = true, failed = false) }
         viewModelScope.launch {
             when (val result = catalog.rowItems(libraryId, sectionId, page.section)) {
-                is Loaded.Ok -> _uiState.update { it.copy(loading = false, items = result.value.filter(::allowed)) }
+                is Loaded.Ok -> {
+                    rowCache.learn(result.value)
+                    _uiState.update { it.copy(loading = false, items = rowCache.fill(result.value).filter(::allowed)) }
+                }
                 else -> _uiState.update { it.copy(loading = false, failed = true) }
             }
         }

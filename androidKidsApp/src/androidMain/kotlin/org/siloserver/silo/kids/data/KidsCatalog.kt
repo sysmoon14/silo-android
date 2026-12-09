@@ -27,6 +27,9 @@ data class KidsTile(
     val thumbhash: String?,
     val libraryId: Int?,
     val runtimeMinutes: Int? = null,
+    val backdropUrl: String? = null,
+    val backdropThumbhash: String? = null,
+    val logoUrl: String? = null,
 )
 
 /** The same tile as a row item. */
@@ -43,6 +46,9 @@ fun KidsTile.toItem(): KidsItem = KidsItem(
     thumbhash = thumbhash,
     libraryId = libraryId,
     runtimeMinutes = runtimeMinutes,
+    wideArtUrl = backdropUrl,
+    wideThumbhash = backdropThumbhash,
+    logoUrl = logoUrl,
 )
 
 /** A row from the Silo server: this profile's own Home rows, or a library's. */
@@ -272,6 +278,9 @@ class KidsCatalog(
         id = contentId,
         title = title,
         section = section,
+        backdropUrl = backdropUrl,
+        backdropThumbhash = backdropThumbhash,
+        logoUrl = logoUrl?.takeIf { it.isNotBlank() },
         artUrl = posterUrl ?: backdropUrl,
         thumbhash = if (posterUrl != null) posterThumbhash else backdropThumbhash,
         libraryId = libraryId,
@@ -314,50 +323,78 @@ class KidsCatalog(
         )
     }
 
-    private fun SectionItem.toItem(libraryId: Int?, librarySection: KidsSection?): KidsItem? {
-        val kind = kindOf(type, librarySection) ?: return null
-        val episode = kind == ItemKind.Episode
-        return KidsItem(
-            id = contentId,
-            kind = kind,
-            title = if (episode) seriesTitle ?: title else title,
-            artUrl = if (episode) backdropUrl ?: seriesBackdropUrl ?: posterUrl else posterUrl ?: backdropUrl,
-            thumbhash = if (episode) {
-                if (backdropUrl != null) backdropThumbhash else if (seriesBackdropUrl != null) seriesBackdropThumbhash else posterThumbhash
-            } else {
-                if (posterUrl != null) posterThumbhash else backdropThumbhash
-            },
-            // A round tile shows the backdrop with the logo on it.
-            wideArtUrl = if (episode) null else backdropUrl ?: seriesBackdropUrl,
-            wideThumbhash = if (episode) null else if (backdropUrl != null) backdropThumbhash else seriesBackdropThumbhash,
-            libraryId = libraryId,
-            runtimeMinutes = runtime,
-            seriesId = seriesId,
-            episodeNumber = episodeNumber,
-            progress = fraction(positionSeconds, durationSeconds),
-            logoUrl = logoUrl?.takeIf { it.isNotBlank() && !episode },
-        )
-    }
+    private fun SectionItem.toItem(libraryId: Int?, librarySection: KidsSection?): KidsItem? = rowItem(
+        kind = kindOf(type, librarySection), contentId = contentId, title = title, libraryId = libraryId,
+        seriesId = seriesId, seriesTitle = seriesTitle, runtime = runtime,
+        poster = posterUrl to posterThumbhash, backdrop = backdropUrl to backdropThumbhash,
+        seriesPoster = seriesPosterUrl to seriesPosterThumbhash, seriesBackdrop = seriesBackdropUrl to seriesBackdropThumbhash,
+        logoUrl = logoUrl,
+    )
 
-    private fun BrowseItem.toItem(libraryId: Int?, librarySection: KidsSection?): KidsItem? {
-        val kind = kindOf(type, librarySection) ?: return null
+    private fun BrowseItem.toItem(libraryId: Int?, librarySection: KidsSection?): KidsItem? = rowItem(
+        kind = kindOf(type, librarySection), contentId = contentId, title = title, libraryId = libraryId,
+        seriesId = seriesId, seriesTitle = seriesTitle, runtime = runtime,
+        poster = posterUrl to posterThumbhash, backdrop = backdropUrl to backdropThumbhash,
+        seriesPoster = seriesPosterUrl to seriesPosterThumbhash, seriesBackdrop = seriesBackdropUrl to seriesBackdropThumbhash,
+        logoUrl = logoUrl,
+    )
+
+    /**
+     * One thing in a row, as a round tile: its backdrop with its logo on it.
+     * An episode stands for its show, so a row of new episodes reads as the
+     * shows that have them, the same as a row of new shows; tapping it opens
+     * the show. Keep watching alone has episodes of their own.
+     */
+    private fun rowItem(
+        kind: ItemKind?,
+        contentId: String,
+        title: String,
+        libraryId: Int?,
+        seriesId: String?,
+        seriesTitle: String?,
+        runtime: Int?,
+        poster: Pair<String?, String?>,
+        backdrop: Pair<String?, String?>,
+        seriesPoster: Pair<String?, String?>,
+        seriesBackdrop: Pair<String?, String?>,
+        logoUrl: String?,
+    ): KidsItem? {
+        kind ?: return null
+        val logo = logoUrl?.takeIf { it.isNotBlank() }
+        if (kind == ItemKind.Episode && seriesId != null) {
+            // The show's own pictures; an episode's backdrop may be a still from it.
+            val cover = seriesPoster.takeIf { it.first != null } ?: poster
+            val wide = seriesBackdrop.takeIf { it.first != null } ?: backdrop
+            return KidsItem(
+                id = seriesId,
+                kind = ItemKind.Show,
+                title = seriesTitle ?: title,
+                artUrl = cover.first ?: wide.first,
+                thumbhash = if (cover.first != null) cover.second else wide.second,
+                wideArtUrl = wide.first,
+                wideThumbhash = wide.second,
+                libraryId = libraryId,
+                runtimeMinutes = runtime,
+                logoUrl = logo,
+            )
+        }
         val episode = kind == ItemKind.Episode
         return KidsItem(
             id = contentId,
             kind = kind,
             title = if (episode) seriesTitle ?: title else title,
-            artUrl = if (episode) backdropUrl ?: seriesBackdropUrl ?: posterUrl else posterUrl ?: backdropUrl,
+            artUrl = if (episode) backdrop.first ?: poster.first else poster.first ?: backdrop.first,
             thumbhash = if (episode) {
-                if (backdropUrl != null) backdropThumbhash else if (seriesBackdropUrl != null) seriesBackdropThumbhash else posterThumbhash
+                if (backdrop.first != null) backdrop.second else poster.second
             } else {
-                if (posterUrl != null) posterThumbhash else backdropThumbhash
+                if (poster.first != null) poster.second else backdrop.second
             },
-            wideArtUrl = if (episode) null else backdropUrl,
-            wideThumbhash = if (episode) null else backdropThumbhash,
+            wideArtUrl = (backdrop.first ?: seriesBackdrop.first).takeIf { !episode },
+            wideThumbhash = (if (backdrop.first != null) backdrop.second else seriesBackdrop.second).takeIf { !episode },
             libraryId = libraryId,
             runtimeMinutes = runtime,
             seriesId = seriesId,
-            episodeNumber = episodeNumber,
+            logoUrl = logo.takeIf { !episode },
         )
     }
 

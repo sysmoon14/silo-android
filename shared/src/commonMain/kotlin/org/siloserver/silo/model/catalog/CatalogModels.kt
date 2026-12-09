@@ -78,6 +78,8 @@ data class BrowseItem(
     @SerialName("series_backdrop_thumbhash") val seriesBackdropThumbhash: String? = null,
     @SerialName("season_poster_url") val seasonPosterUrl: String? = null,
     @SerialName("season_poster_thumbhash") val seasonPosterThumbhash: String? = null,
+    /** The title drawn as a picture, when the server includes one in a listing. */
+    @SerialName("logo_url") val logoUrl: String? = null,
     @SerialName("added_at") val addedAt: String? = null,
     @SerialName("release_date") val releaseDate: String? = null,
     @SerialName("last_air_date") val lastAirDate: String? = null,

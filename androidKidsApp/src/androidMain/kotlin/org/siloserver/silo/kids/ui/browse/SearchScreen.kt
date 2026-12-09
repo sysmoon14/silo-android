@@ -59,6 +59,7 @@ import org.siloserver.silo.kids.data.ItemKind
 import org.siloserver.silo.kids.data.KidsCatalog
 import org.siloserver.silo.kids.data.KidsDownloads
 import org.siloserver.silo.kids.data.KidsFavourites
+import org.siloserver.silo.kids.data.KidsRowCache
 import org.siloserver.silo.kids.data.KidsItem
 import org.siloserver.silo.kids.data.KidsSection
 import org.siloserver.silo.kids.data.KidsSettings
@@ -95,6 +96,7 @@ class SearchViewModel(
     private val settingsStore: KidsSettingsStore,
     budget: BudgetMonitor,
     private val opened: KidsFavourites,
+    private val rowCache: KidsRowCache,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(SearchUiState(settings = settingsStore.settings.value))
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
@@ -132,7 +134,7 @@ class SearchViewModel(
             _uiState.update { it.copy(searching = true) }
             val settings = settingsStore.settings.value
             val found = when (val result = catalog.search(next.trim())) {
-                is Loaded.Ok -> result.value
+                is Loaded.Ok -> rowCache.fill(result.value)
                 else -> savedMatching(next.trim())
             }.filter { settings.shows(it.kind.section) }
             _uiState.update { it.copy(results = found, searching = false, nothing = found.isEmpty()) }

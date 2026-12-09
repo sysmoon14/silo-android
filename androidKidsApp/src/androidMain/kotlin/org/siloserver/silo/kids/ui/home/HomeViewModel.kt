@@ -223,22 +223,30 @@ class HomeViewModel(
         if (state.savedOnly || libraries.isEmpty()) return
         val page = state.selected
         val settings = settingsStore.settings.value
+        // Favourites and A to Z lists can arrive without logos or wide
+        // pictures; borrow them from the server's rows, which carry them.
+        val siloRows = home?.rows.orEmpty() + libraryRows.values.flatten()
+        rowCache.learn(siloRows.flatMap { it.items })
+        rowCache.learn(all.values.flatten())
+        rowCache.learn(favourites)
+        val known = all.mapValues { (_, items) -> rowCache.fill(items) }
+        val loved = rowCache.fill((favourites + opened.mostOpened()).distinctBy { it.id })
         val rows = KidsRowBuilder(settings).build(
             page = page,
             keepWatching = home?.keepWatching.orEmpty(),
-            favourites = (favourites + opened.mostOpened()).distinctBy { it.id },
+            favourites = loved,
             siloRows = if (page == KidsPage.Home) home?.rows.orEmpty() else libraryRows[page.section].orEmpty(),
-            all = all,
+            all = known,
         )
-        rowCache.put(KidsExtra.Favourites.key, KidsRowBuilder(settings).favourites(favourites + opened.mostOpened()))
-        rowCache.put(KidsExtra.Quick.key, KidsRowBuilder(settings).quick(all))
+        rowCache.put(KidsExtra.Favourites.key, KidsRowBuilder(settings).favourites(loved))
+        rowCache.put(KidsExtra.Quick.key, KidsRowBuilder(settings).quick(known))
         rowCache.put(KidsExtra.KeepWatching.key, home?.keepWatching.orEmpty())
 
         rowsStore.remember(page, rows.map { it.info() })
         val arranged = rowsStore.layout(page).arrange(rows)
         val section = page.section
         _uiState.update {
-            if (it.selected != page) it else it.copy(rows = arranged, all = section?.let { s -> all[s] }.orEmpty())
+            if (it.selected != page) it else it.copy(rows = arranged, all = section?.let { s -> known[s] }.orEmpty())
         }
     }
 
