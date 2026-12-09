@@ -59,7 +59,9 @@ The child's side:
   on the bar does nothing, so a stray finger cannot lose the place. Pictures
   appear while streaming, not for saved downloads. A part-watched film or
   episode offers "Carry on" or "From the start" on its page; "From the start"
-  goes through the same grown-up check as "Carry on". When an episode ends,
+  goes through the same grown-up check as "Carry on". The soundtrack is the
+  one in the profile's language, or the tablet's, even when the file flags a
+  dub as its default. When an episode ends,
   "What next?" offers the next episode, the same one again, or Home. Nothing
   plays by itself unless a grown-up turns that on.
 - **Stories** are audiobooks, played through the audiobook player the phone

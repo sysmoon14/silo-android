@@ -55,7 +55,7 @@ enum class PlayerStage {
 }
 
 /** Something for the player to load. A new [token] means load it afresh, even the same thing again. */
-data class KidsMount(val token: Long, val spec: VideoPlayerMediaSpec)
+data class KidsMount(val token: Long, val spec: VideoPlayerMediaSpec, val audio: KidsAudio? = null)
 
 data class PlayerUiState(
     val stage: PlayerStage = PlayerStage.Loading,
@@ -305,6 +305,13 @@ class PlayerViewModel(
                 allowsLocalRoute = true,
             ),
             artUrl = saved.artUrl,
+            // A saved file carries every soundtrack; only the language is known.
+            audio = KidsAudio(
+                ordinal = null,
+                language = null,
+                trackCount = 0,
+                preferredLanguage = java.util.Locale.getDefault().language,
+            ),
         )
     }
 
@@ -379,6 +386,17 @@ class PlayerViewModel(
                         allowsLocalRoute = true,
                     ),
                     artUrl = result.artworkUrl,
+                    audio = result.versions
+                        .firstOrNull { it.fileId == (result.fileId ?: result.mediaFileId) }
+                        ?.audioTracks.orEmpty()
+                        .let { tracks ->
+                            KidsAudio(
+                                ordinal = result.audioTrackIndex.takeIf { it in tracks.indices },
+                                language = tracks.getOrNull(result.audioTrackIndex)?.language,
+                                trackCount = tracks.size,
+                                preferredLanguage = result.preferredAudioLanguage,
+                            )
+                        },
                 )
             }
             is VideoPlayerUiState.ServerUnreachable -> fail(offline = true)
@@ -405,7 +423,7 @@ class PlayerViewModel(
         return true
     }
 
-    private fun begin(playing: Now, spec: VideoPlayerMediaSpec, artUrl: String?) {
+    private fun begin(playing: Now, spec: VideoPlayerMediaSpec, artUrl: String?, audio: KidsAudio? = null) {
         now = playing
         uncounted = 0
         ticks = 0
@@ -416,7 +434,7 @@ class PlayerViewModel(
                 title = playing.title,
                 episodeNumber = playing.episodeNumber,
                 artUrl = artUrl,
-                mount = KidsMount(++mountToken, spec),
+                mount = KidsMount(++mountToken, spec, audio),
                 showStars = playing.counts && current.showStarsWhileWatching,
                 locked = current.lockScreenWhileWatching && !audioOnly,
             )

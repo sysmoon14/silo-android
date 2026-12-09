@@ -86,6 +86,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -148,6 +150,7 @@ fun PlayerScreen(
     val thumbnail by viewModel.thumbnail.collectAsStateWithLifecycle()
     var gate by remember { mutableStateOf(false) }
     val stage by rememberUpdatedState(state.stage)
+    val currentMount by rememberUpdatedState(state.mount)
 
     // Connecting a controller is what starts the playback service and its player.
     DisposableEffect(context) {
@@ -187,9 +190,13 @@ fun PlayerScreen(
             target.stop()
             return@LaunchedEffect
         }
-        // Words on screen are no use to a child who can't read yet.
+        // Words on screen are no use to a child who can't read yet. The
+        // language is a first guess; the exact soundtrack is set once the
+        // player lists them.
         target.trackSelectionParameters = target.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .setPreferredAudioLanguages(*listOfNotNull(mount.audio?.language, mount.audio?.preferredLanguage, "en").distinct().toTypedArray())
             .build()
         progress = 0f
         buffering = true
@@ -212,6 +219,18 @@ fun PlayerScreen(
 
             override fun onPlayerError(error: PlaybackException) {
                 if (stage == PlayerStage.Playing) viewModel.onPlayerError()
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                val audio = currentMount?.audio ?: return
+                val target = player ?: return
+                val groups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                val pick = pickAudioGroup(groups.map { it.mediaTrackGroup.getFormat(0).language }, audio) ?: return
+                val group = groups[pick]
+                if (group.isSelected) return
+                target.trackSelectionParameters = target.trackSelectionParameters.buildUpon()
+                    .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
+                    .build()
             }
         }
         target?.addListener(listener)

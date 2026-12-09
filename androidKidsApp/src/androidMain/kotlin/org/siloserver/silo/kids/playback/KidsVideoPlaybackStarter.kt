@@ -40,6 +40,7 @@ import org.siloserver.silo.model.playback.resolvePlaybackStartRequestPosition
 import org.siloserver.silo.model.playback.resolvePlaybackStartPosition
 import org.siloserver.silo.model.playback.videoQualityPreference
 import org.siloserver.silo.network.ApiResult
+import org.siloserver.silo.playback.canonicalSubtitleLanguage
 import org.siloserver.silo.playback.orNullIfBlank
 import org.siloserver.silo.playback.selectPlaybackVersion
 import org.siloserver.silo.repository.CatalogRepository
@@ -206,10 +207,12 @@ class KidsVideoPlaybackStarter(
                     dolbyVision = dolbyVision,
                     capabilities = capabilities,
                 )
+            // A child can't change the soundtrack, so with no language set
+            // anywhere the tablet's own language decides.
             val effectivePreferredAudioLanguage = TrackSelectionPresets.effectivePreferredAudioLanguage(
                 settingsLanguage = preferredAudioLanguage,
                 profileLanguage = activeProfile?.language,
-            )
+            ) ?: java.util.Locale.getDefault().language.orNullIfBlank()
             // Explicit and carried choices win, then the server's effective
             // track (the profile's series choice). Otherwise resolve the
             // automatic language + quality policy against the detected device
@@ -523,7 +526,7 @@ internal fun resolveKidsInitialAudioTrackIndex(
     audioResetToAuto: Boolean = false,
 ): Int? {
     if (requestedAudioIndex == null && carriedAudioIndex == null && unresolvedCarriedChoice) return null
-    return org.siloserver.silo.common.player.resolveStartAudioTrackOrdinal(
+    val chosen = org.siloserver.silo.common.player.resolveStartAudioTrackOrdinal(
         explicitOrdinal = requestedAudioIndex ?: carriedAudioIndex,
         tracks = tracks,
         serverOrdinal = serverAudioTrackIndex,
@@ -536,6 +539,39 @@ internal fun resolveKidsInitialAudioTrackIndex(
             capabilities = capabilities,
         )
     }
+    if (requestedAudioIndex != null || carriedAudioIndex != null) return chosen
+    return preferSpokenLanguage(chosen, tracks, preferredAudioLanguage, capabilities)
+}
+
+/**
+ * The soundtrack in the language they speak, when [chosen] is in another one.
+ *
+ * The server's pick follows the file's default flag, and a film ripped from a
+ * European disc can flag a dub as the default. A grown-up can't switch tracks
+ * here and a child won't, so a track in [preferredAudioLanguage] (then
+ * English) wins over a pick in any other language. An untagged pick only
+ * loses to a track tagged with a wanted language.
+ */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal fun preferSpokenLanguage(
+    chosen: Int?,
+    tracks: List<org.siloserver.silo.model.catalog.AudioTrack>,
+    preferredAudioLanguage: String?,
+    capabilities: ClientCodecCapabilities,
+): Int? {
+    val wanted = listOfNotNull(preferredAudioLanguage, "en").mapNotNull(::canonicalSubtitleLanguage).distinct()
+    fun rank(ordinal: Int?): Int = ordinal
+        ?.let { tracks.getOrNull(it) }
+        ?.let { canonicalSubtitleLanguage(it.language) }
+        ?.let { wanted.indexOf(it) }
+        ?.takeIf { it >= 0 }
+        ?: Int.MAX_VALUE
+    val best = TrackSelectionPresets.selectBestCompatibleAudioTrackOrdinal(
+        tracks = tracks,
+        preferredAudioLanguage = preferredAudioLanguage,
+        capabilities = capabilities,
+    )
+    return if (best != null && rank(best) < rank(chosen)) best else chosen
 }
 
 internal fun resolveKidsSourceStartPosition(
