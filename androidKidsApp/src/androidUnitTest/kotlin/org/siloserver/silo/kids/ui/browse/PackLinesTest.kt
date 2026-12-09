@@ -11,13 +11,13 @@ class PackLinesTest {
 
     @Test
     fun eachLineTakesAsManyPicturesAsFitInOrder() {
-        // At 90dp tall: posters are 60 wide, squares 90, episodes 160.
+        // At 90dp tall: round tiles are 90 wide, episodes 160.
         val items = listOf(
             item("p1", ItemKind.Film), item("p2", ItemKind.Show), item("e1", ItemKind.Episode),
             item("s1", ItemKind.Song), item("p3", ItemKind.Film),
         )
         val lines = packLines(items, width = 300.dp, height = 90.dp, gap = 10.dp)
-        assertEquals(listOf(listOf("p1", "p2", "e1"), listOf("s1", "p3")), lines.map { line -> line.map { it.id } })
+        assertEquals(listOf(listOf("p1", "p2"), listOf("e1", "s1"), listOf("p3")), lines.map { line -> line.map { it.id } })
     }
 
     @Test

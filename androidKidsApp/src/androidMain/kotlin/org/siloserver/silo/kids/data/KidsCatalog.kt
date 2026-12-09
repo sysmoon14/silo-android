@@ -327,11 +327,15 @@ class KidsCatalog(
             } else {
                 if (posterUrl != null) posterThumbhash else backdropThumbhash
             },
+            // A round tile shows the backdrop with the logo on it.
+            wideArtUrl = if (episode) null else backdropUrl ?: seriesBackdropUrl,
+            wideThumbhash = if (episode) null else if (backdropUrl != null) backdropThumbhash else seriesBackdropThumbhash,
             libraryId = libraryId,
             runtimeMinutes = runtime,
             seriesId = seriesId,
             episodeNumber = episodeNumber,
             progress = fraction(positionSeconds, durationSeconds),
+            logoUrl = logoUrl?.takeIf { it.isNotBlank() && !episode },
         )
     }
 
@@ -348,6 +352,8 @@ class KidsCatalog(
             } else {
                 if (posterUrl != null) posterThumbhash else backdropThumbhash
             },
+            wideArtUrl = if (episode) null else backdropUrl,
+            wideThumbhash = if (episode) null else backdropThumbhash,
             libraryId = libraryId,
             runtimeMinutes = runtime,
             seriesId = seriesId,

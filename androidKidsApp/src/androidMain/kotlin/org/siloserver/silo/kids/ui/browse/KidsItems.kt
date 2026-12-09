@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -40,6 +39,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import org.siloserver.silo.common.ui.components.ThumbhashImage
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -236,18 +240,88 @@ fun RowHeading(icon: ImageVector, title: String, onClick: (() -> Unit)?, modifie
 }
 
 /**
- * One picture with its name underneath, in the picture's own shape so none of
- * it is cut off: shows and films are tall posters, stories and songs square
- * covers, an episode a wide picture with its number. All are [height] tall,
- * so a row lines up; a little badge says what kind each one is.
+ * One thing to tap. Shows, films, stories and songs are round: a show's or
+ * film's wide backdrop fills the circle, with its logo whole on top (its name,
+ * written, when it has no logo); a story's or song's cover fills it. An
+ * episode is a wide picture with its number and name. All are [height] tall,
+ * so a row lines up.
  */
 @Composable
 fun ItemTile(item: KidsItem, onClick: () -> Unit, modifier: Modifier = Modifier, height: Dp = TILE_HEIGHT, locked: Boolean = false) {
-    val wide = item.kind == ItemKind.Episode
+    if (item.kind == ItemKind.Episode) {
+        EpisodeTile(item, onClick, modifier, height, locked)
+        return
+    }
+    Box(modifier.size(height)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .shadow(10.dp, CircleShape)
+                .clip(CircleShape)
+                .clickable(role = Role.Button, onClickLabel = item.title, onClick = onClick)
+                .semantics { contentDescription = item.title },
+        ) {
+            val named = item.kind == ItemKind.Show || item.kind == ItemKind.Film
+            // The backdrop is a scene, so a circle cut from it loses little; a cover carries its own title.
+            val backdrop = item.wideArtUrl?.takeIf { named }
+            KidsArt(
+                url = backdrop ?: item.artUrl,
+                thumbhash = if (backdrop != null) item.wideThumbhash else item.thumbhash,
+                kind = item.kind.artwork(),
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (named) {
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.radialGradient(listOf(KidsColors.Night.copy(alpha = 0.6f), Color.Transparent)),
+                    ),
+                )
+                LogoOrName(item, Modifier.align(Alignment.Center).fillMaxSize(0.74f))
+            }
+            Box(Modifier.fillMaxSize().border(5.dp, KidsColors.White, CircleShape))
+        }
+        if (item.kind != ItemKind.Show) KindBadge(item.kind, Modifier.align(Alignment.BottomEnd).offsetBadge())
+        if (locked) LockBadge(Modifier.align(Alignment.TopStart).offsetBadge())
+    }
+}
+
+/** The logo, whole; the name in the app's own letters until it arrives, or if there is none. */
+@Composable
+private fun LogoOrName(item: KidsItem, modifier: Modifier) {
+    var logoShown by remember(item.logoUrl) { mutableStateOf(false) }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        if (!logoShown) {
+            val longest = item.title.split(' ').maxOfOrNull { it.length } ?: 0
+            Text(
+                item.title,
+                style = (if (longest > 9) KidsType.Label.copy(fontSize = 17.sp, lineHeight = 21.sp) else KidsType.Label)
+                    .copy(shadow = Shadow(KidsColors.Night, Offset(0f, 3f), blurRadius = 8f)),
+                color = KidsColors.White,
+                textAlign = TextAlign.Center,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        item.logoUrl?.let { logo ->
+            ThumbhashImage(
+                url = logo,
+                thumbhash = null,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                transparent = true,
+                onSuccess = { logoShown = true },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+/** An episode: a wide picture with its number, and the show's name underneath. */
+@Composable
+private fun EpisodeTile(item: KidsItem, onClick: () -> Unit, modifier: Modifier, height: Dp, locked: Boolean) {
     val width = item.kind.tileWidth(height)
     val shape = RoundedCornerShape(22.dp)
-    val description = item.episodeNumber?.takeIf { wide }?.let { stringResource(R.string.home_card_episode, item.title, it) }
-        ?: item.title
+    val description = item.episodeNumber?.let { stringResource(R.string.home_card_episode, item.title, it) } ?: item.title
     Column(
         modifier = modifier
             .width(width)
@@ -257,26 +331,22 @@ fun ItemTile(item: KidsItem, onClick: () -> Unit, modifier: Modifier = Modifier,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Box(Modifier.width(width).height(height)) {
-            // An episode's wide picture where it has one, as its frame is wide.
-            val wideArt = item.wideArtUrl?.takeIf { wide }
+            val wideArt = item.wideArtUrl
             KidsArt(
                 url = wideArt ?: item.artUrl,
                 thumbhash = if (wideArt != null) item.wideThumbhash else item.thumbhash,
                 kind = item.kind.artwork(),
                 modifier = Modifier.fillMaxSize().clip(shape).border(4.dp, KidsColors.White, shape),
             )
-            if (wide && item.progress > 0.01f) {
+            if (item.progress > 0.01f) {
                 KidsProgressBar(
                     item.progress,
                     Modifier.align(Alignment.BottomCenter).padding(horizontal = 18.dp, vertical = 14.dp).fillMaxWidth(),
                     height = 8.dp,
                 )
             }
-            when {
-                wide -> item.episodeNumber?.let { NumberBadge(it, Modifier.align(Alignment.TopStart).padding(10.dp), size = 40.dp) }
-                else -> KindBadge(item.kind, Modifier.align(Alignment.BottomEnd).offsetBadge())
-            }
-            if (locked) LockBadge(Modifier.align(Alignment.TopStart).offsetBadge())
+            item.episodeNumber?.let { NumberBadge(it, Modifier.align(Alignment.TopStart).padding(10.dp), size = 40.dp) }
+            if (locked) LockBadge(Modifier.align(Alignment.TopEnd).offsetBadge())
         }
         Text(
             item.title,
@@ -285,23 +355,23 @@ fun ItemTile(item: KidsItem, onClick: () -> Unit, modifier: Modifier = Modifier,
             textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            // A name may spill a little into the gaps either side, so a tall poster's narrow width doesn't split a word.
-            modifier = Modifier.requiredWidth(width + 20.dp).height(52.dp),
+            modifier = Modifier.fillMaxWidth().height(52.dp),
         )
     }
 }
 
 /** How tall a picture is in a row. */
-val TILE_HEIGHT: Dp = 190.dp
+val TILE_HEIGHT: Dp = 180.dp
 
-/** The shape of each kind's picture, width over height. */
+/** The shape of each kind's own picture (its poster or cover), width over height. */
 fun ItemKind.aspect(): Float = when (this) {
     ItemKind.Show, ItemKind.Film -> 2f / 3f
     ItemKind.Story, ItemKind.Song -> 1f
     ItemKind.Episode -> 16f / 9f
 }
 
-fun ItemKind.tileWidth(height: Dp): Dp = height * aspect()
+/** How wide a tile is: an episode is wide, everything else round. */
+fun ItemKind.tileWidth(height: Dp): Dp = if (this == ItemKind.Episode) height * 16f / 9f else height
 
 /**
  * Lays [items] out in lines no wider than [width], keeping their order. The

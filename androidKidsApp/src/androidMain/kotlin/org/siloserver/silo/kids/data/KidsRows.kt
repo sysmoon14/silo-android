@@ -56,6 +56,8 @@ data class KidsItem(
     val progress: Float = 0f,
     /** The next episode of a show on the go, not one started. */
     val upNext: Boolean = false,
+    /** The title drawn as a picture, when the server has one: shown whole on a round tile. */
+    val logoUrl: String? = null,
 ) {
     /** Short enough for "Quick ones": an episode of about ten minutes or less. */
     val isQuick: Boolean get() = runtimeMinutes != null && runtimeMinutes in 1..QUICK_MINUTES

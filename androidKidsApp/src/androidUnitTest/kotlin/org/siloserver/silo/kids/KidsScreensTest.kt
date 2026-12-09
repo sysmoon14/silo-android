@@ -451,6 +451,11 @@ class KidsScreensTest : ScreenTest() {
     }
 
     private companion object {
+        // Blurred stand-ins: what a picture looks like while it loads.
+        val HASHES = listOf(
+            "1QcSHQRnh493V4dIh4eXh1h4kJUI", "3PcNNYSFeXh/d3eld0iHZoZgVwh2", "3OcRJYB4d3h/iIeHeEh3eIhw+j3A",
+            "HBkSHYSIeHiPiHh8eJd4eTN0EEQG", "VggKDYAW6lZvdYd6d2iZh/p4GE/k",
+        )
         // A Tuesday at three in the afternoon: a 45-minute day, well before goodnight.
         val NOW: LocalDateTime = LocalDateTime.of(2026, 12, 8, 15, 0)
 
@@ -463,8 +468,11 @@ class KidsScreensTest : ScreenTest() {
             tile("s1", "Bluey"), tile("s2", "Hey Duggee"), tile("s3", "Peppa Pig"), tile("s4", "Numberblocks"),
             tile("s5", "Sarah & Duck"), tile("s6", "Octonauts"), tile("s7", "Puffin Rock"), tile("s8", "Pingu"),
         )
-        fun item(id: String, title: String, kind: ItemKind = ItemKind.Show, runtime: Int? = 7) =
-            KidsItem(id, kind, title, artUrl = null, thumbhash = null, libraryId = 3, runtimeMinutes = runtime)
+        // A show's or film's backdrop, blurred as it is while it loads.
+        fun item(id: String, title: String, kind: ItemKind = ItemKind.Show, runtime: Int? = 7) = KidsItem(
+            id, kind, title, artUrl = null, thumbhash = null, libraryId = 3, runtimeMinutes = runtime,
+            wideArtUrl = "file:///none/$id.jpg", wideThumbhash = HASHES[(id.hashCode() and 0xff) % HASHES.size],
+        )
 
         val SHOW_ITEMS = SHOWS.map { item(it.id, it.title) }
         val FILMS = listOf(
@@ -501,11 +509,6 @@ class KidsScreensTest : ScreenTest() {
                 played = number < 3, progress = if (number == 3) 0.4f else 0f, fileId = number,
             )
         }
-        // Blurred stand-ins: what a picture looks like while it loads.
-        val HASHES = listOf(
-            "1QcSHQRnh493V4dIh4eXh1h4kJUI", "3PcNNYSFeXh/d3eld0iHZoZgVwh2", "3OcRJYB4d3h/iIeHeEh3eIhw+j3A",
-            "HBkSHYSIeHiPiHh8eJd4eTN0EEQG", "VggKDYAW6lZvdYd6d2iZh/p4GE/k",
-        )
         val FROZEN = KidsInfo(
             id = "f1", kind = ItemKind.Film, title = "Frozen", runtimeMinutes = 102,
             overview = "Anna sets off on an adventure with Kristoff, his reindeer Sven and a snowman called Olaf to find her sister Elsa.",
