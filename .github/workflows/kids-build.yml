@@ -171,7 +171,9 @@ jobs:
         run: |
           apk=androidKidsApp/build/outputs/apk/release/androidKidsApp-release.apk
           apksigner="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
-          signer="$("$apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          # Certificate digests are public; printed so a mismatch can be read.
+          "$apksigner" verify --print-certs "$apk" 2>&1 | tee "$RUNNER_TEMP/certs.txt"
+          signer="$(grep -i -m1 'certificate SHA-256 digest' "$RUNNER_TEMP/certs.txt" | awk '{print $NF}' | tr -d ':' | tr 'A-F' 'a-f' || true)"
           if [[ "${signer}" != "${SILO_KIDS_CERT_SHA256}" ]]; then
             echo "::error::The APK is signed with ${signer:-no certificate}, not the tablets' key ${SILO_KIDS_CERT_SHA256}. Check the signing secrets."
             exit 1
