@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -14,7 +15,16 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.siloserver.silo.kids.data.DayUsage
-import org.siloserver.silo.kids.data.KeepWatching
+import org.siloserver.silo.kids.data.FilmRule
+import org.siloserver.silo.kids.data.ItemKind
+import org.siloserver.silo.kids.data.KidsColour
+import org.siloserver.silo.kids.data.KidsExtra
+import org.siloserver.silo.kids.data.KidsItem
+import org.siloserver.silo.kids.data.KidsPage
+import org.siloserver.silo.kids.data.KidsRow
+import org.siloserver.silo.kids.data.RowInfo
+import org.siloserver.silo.kids.data.RowLayout
+import org.siloserver.silo.kids.data.RowStyle
 import org.siloserver.silo.kids.data.KidsEpisode
 import org.siloserver.silo.kids.data.KidsSection
 import org.siloserver.silo.kids.data.KidsSettings
@@ -26,6 +36,10 @@ import org.siloserver.silo.kids.data.WatchedEntry
 import org.siloserver.silo.kids.limits.BudgetStatus
 import org.siloserver.silo.kids.limits.StopReason
 import org.siloserver.silo.kids.limits.WatchBudget
+import org.siloserver.silo.kids.ui.browse.RowContent
+import org.siloserver.silo.kids.ui.browse.RowUiState
+import org.siloserver.silo.kids.ui.browse.SearchContent
+import org.siloserver.silo.kids.ui.browse.SearchUiState
 import org.siloserver.silo.kids.ui.grownups.DownloadsActions
 import org.siloserver.silo.kids.ui.grownups.DownloadsContent
 import org.siloserver.silo.kids.ui.grownups.DownloadsUiState
@@ -49,6 +63,8 @@ import org.siloserver.silo.kids.ui.setup.LockTabletContent
 import org.siloserver.silo.kids.ui.show.ShowContent
 import org.siloserver.silo.kids.ui.show.ShowUiState
 import org.siloserver.silo.kids.ui.story.StoryContent
+import org.siloserver.silo.kids.ui.theme.KidsColors
+import org.siloserver.silo.kids.ui.theme.KidsPalettes
 import java.time.LocalDateTime
 import kotlin.test.assertEquals
 
@@ -91,40 +107,53 @@ class KidsScreensTest : ScreenTest() {
     }
 
     @Test
-    fun home_showsWhatToKeepWatchingAndEveryShow() {
-        var opened: KidsTile? = null
+    fun home_mixesEveryLibraryInRows() {
+        var opened: KidsItem? = null
         show {
             HomeContent(
-                state = HomeUiState(
-                    loading = false,
-                    sections = listOf(KidsSection.Shows, KidsSection.Films, KidsSection.Stories),
-                    tiles = SHOWS,
-                    keepWatching = CARDS,
-                    status = status(watchedMinutes = 20),
-                ),
-                onSection = {}, onTile = { opened = it }, onKeepWatching = {}, onGrownUps = {}, onRetry = {},
+                state = HOME.copy(status = status(watchedMinutes = 20)),
+                onPage = {}, onItem = { opened = it }, onRow = {}, onSearch = {}, onGrownUps = {}, onRetry = {},
             )
         }
-        composeRule.onNodeWithText("Peppa Pig").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Keep watching").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Hey Duggee, episode 9").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Peppa Pig")[0].performClick()
         assertEquals("s3", opened?.id)
         save("6-home")
     }
 
     @Test
-    fun home_withNothingPartWatchedIsAllTiles() {
+    fun home_isPinkWhenAGrownUpPicksPink() {
+        KidsColors.palette = KidsPalettes.Pink
+        try {
+            show {
+                HomeContent(
+                    state = HOME.copy(status = status(watchedMinutes = 20), settings = KidsSettings(colour = KidsColour.Pink)),
+                    onPage = {}, onItem = {}, onRow = {}, onSearch = {}, onGrownUps = {}, onRetry = {},
+                )
+            }
+            save("6-home-pink")
+        } finally {
+            KidsColors.palette = KidsPalettes.Blue
+        }
+    }
+
+    @Test
+    fun home_aSectionPageEndsWithEverythingAToZ() {
         show {
             HomeContent(
-                state = HomeUiState(
-                    loading = false,
-                    sections = listOf(KidsSection.Shows, KidsSection.Films),
-                    selected = KidsSection.Films,
-                    tiles = SHOWS.map { it.copy(section = KidsSection.Films) },
+                state = HOME.copy(
+                    selected = KidsPage.Films,
+                    rows = listOf(extraRow(KidsExtra.Favourites, FILMS.take(2))),
+                    all = FILMS,
+                    settings = KidsSettings(films = FilmRule.AskGrownUp),
                     status = status(watchedMinutes = 0),
                 ),
-                onSection = {}, onTile = {}, onKeepWatching = {}, onGrownUps = {}, onRetry = {},
+                onPage = {}, onItem = {}, onRow = {}, onSearch = {}, onGrownUps = {}, onRetry = {},
             )
         }
-        save("6-home-tiles-only")
+        composeRule.onNodeWithText("Everything A to Z").assertIsDisplayed()
+        save("6-home-films")
     }
 
     @Test
@@ -132,7 +161,7 @@ class KidsScreensTest : ScreenTest() {
         show {
             HomeContent(
                 state = HomeUiState(loading = false, savedOnly = true, problem = HomeProblem.Offline),
-                onSection = {}, onTile = {}, onKeepWatching = {}, onGrownUps = {}, onRetry = {},
+                onPage = {}, onItem = {}, onRow = {}, onSearch = {}, onGrownUps = {}, onRetry = {},
             )
         }
         composeRule.onNodeWithText("No Wi-Fi").assertIsDisplayed()
@@ -143,12 +172,54 @@ class KidsScreensTest : ScreenTest() {
     fun home_isTheGoodnightScreenOnceTimeIsUp() {
         show {
             HomeContent(
-                state = HomeUiState(loading = false, tiles = SHOWS, status = status(watchedMinutes = 45)),
-                onSection = {}, onTile = {}, onKeepWatching = {}, onGrownUps = {}, onRetry = {},
+                state = HOME.copy(status = status(watchedMinutes = 45)),
+                onPage = {}, onItem = {}, onRow = {}, onSearch = {}, onGrownUps = {}, onRetry = {},
             )
         }
         composeRule.onNodeWithText("All done for today").assertIsDisplayed()
         save("9-times-up")
+    }
+
+    @Test
+    fun row_showsEverythingInOneRow() {
+        show {
+            RowContent(
+                state = RowUiState(extra = KidsExtra.Quick, loading = false, items = SHOW_ITEMS + FILMS, status = status(watchedMinutes = 20)),
+                onBack = {}, onItem = {}, onRetry = {}, onGrownUps = {},
+            )
+        }
+        composeRule.onNodeWithText("Quick ones").assertIsDisplayed()
+        save("14-row")
+    }
+
+    @Test
+    fun search_findsFromTheFirstLetter() {
+        var typed = ""
+        show {
+            SearchContent(
+                state = SearchUiState(query = "B", results = SHOW_ITEMS.take(3) + FILMS.take(2), status = status(watchedMinutes = 20)),
+                onBack = {}, onLetter = { typed += it }, onDelete = {}, onClear = {}, onListen = {}, onItem = {}, onGrownUps = {},
+            )
+        }
+        composeRule.onNodeWithContentDescription("C").performClick()
+        assertEquals("C", typed)
+        save("15-search")
+    }
+
+    @Test
+    fun player_saysWhenAFilmIsTooLongForToday() {
+        var quick = false
+        show {
+            PlayerContent(
+                state = PlayerUiState(stage = PlayerStage.TooLong),
+                playing = false, buffering = false, progress = 0f,
+                actions = PlayerActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, onQuickOnes = { quick = true }),
+            )
+        }
+        composeRule.onNodeWithText("That one is too long for today").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Quick ones").performClick()
+        assertEquals(true, quick)
+        save("8-player-too-long")
     }
 
     @Test
@@ -319,9 +390,35 @@ class KidsScreensTest : ScreenTest() {
             tile("s1", "Bluey"), tile("s2", "Hey Duggee"), tile("s3", "Peppa Pig"), tile("s4", "Numberblocks"),
             tile("s5", "Sarah & Duck"), tile("s6", "Octonauts"), tile("s7", "Puffin Rock"), tile("s8", "Pingu"),
         )
+        fun item(id: String, title: String, kind: ItemKind = ItemKind.Show, runtime: Int? = 7) =
+            KidsItem(id, kind, title, artUrl = null, thumbhash = null, libraryId = 3, runtimeMinutes = runtime)
+
+        val SHOW_ITEMS = SHOWS.map { item(it.id, it.title) }
+        val FILMS = listOf(
+            item("f1", "Frozen", ItemKind.Film, 102), item("f2", "Moana", ItemKind.Film, 107),
+            item("f3", "Paddington", ItemKind.Film, 95), item("f4", "The Snowman", ItemKind.Film, 26),
+            item("f5", "Room on the Broom", ItemKind.Film, 27), item("f6", "Zog", ItemKind.Film, 27),
+        )
+        val STORIES = listOf(item("b1", "The Gruffalo", ItemKind.Story), item("b2", "Owl Babies", ItemKind.Story))
         val CARDS = listOf(
-            KeepWatching("e3", "s1", "Bluey", 1, 3, null, null, progress = 0.4f, runtimeMinutes = 7),
-            KeepWatching("d9", "s2", "Hey Duggee", 2, 9, null, null, progress = 0f, runtimeMinutes = 7),
+            KidsItem("e3", ItemKind.Episode, "Bluey", null, null, seriesId = "s1", episodeNumber = 3, progress = 0.4f),
+            KidsItem("d9", ItemKind.Episode, "Hey Duggee", null, null, seriesId = "s2", episodeNumber = 9, upNext = true),
+            KidsItem("f1", ItemKind.Film, "Frozen", null, null, progress = 0.7f),
+        )
+
+        fun extraRow(extra: KidsExtra, items: List<KidsItem>, style: RowStyle = RowStyle.Tiles) =
+            KidsRow(key = extra.key, title = null, extra = extra, style = style, items = items)
+
+        val HOME = HomeUiState(
+            loading = false,
+            pages = listOf(KidsPage.Home, KidsPage.Shows, KidsPage.Films, KidsPage.Stories),
+            rows = listOf(
+                extraRow(KidsExtra.KeepWatching, CARDS, RowStyle.Cards),
+                KidsRow(KidsRow.homeKey("recent"), "Recently added", null, RowStyle.Tiles, SHOW_ITEMS.reversed()),
+                extraRow(KidsExtra.Shows, SHOW_ITEMS),
+                extraRow(KidsExtra.Films, FILMS),
+                extraRow(KidsExtra.Stories, STORIES),
+            ),
         )
         val BLUEY = KidsShow("s1", "Bluey", null, null, libraryId = 3, seasons = listOf(1))
         val EPISODES = (1..9).map { number ->
@@ -355,6 +452,11 @@ class KidsScreensTest : ScreenTest() {
             childName = "Mila",
             serverName = "Home",
             downloadCount = 4,
+            rows = mapOf(
+                KidsPage.Home to RowLayout()
+                    .remember(HOME.rows.map { it.info() } + RowInfo(KidsExtra.Favourites.key, extra = KidsExtra.Favourites))
+                    .withVisible(KidsExtra.Favourites.key, visible = false),
+            ),
         )
     }
 }

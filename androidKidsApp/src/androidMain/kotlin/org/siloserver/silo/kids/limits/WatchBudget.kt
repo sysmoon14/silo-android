@@ -70,11 +70,17 @@ object WatchBudget {
      * Whether something [runtimeSeconds] long may start now. It may when it
      * would finish inside the time left, or run over by no more than the
      * grown-up allows. A null result means go ahead; otherwise why not.
+     * With [useStars] false only bedtime and "done for today" can refuse.
      */
-    fun refusalToStart(settings: KidsSettings, status: BudgetStatus, runtimeSeconds: Int?): StopReason? {
-        status.stop?.let { return it }
+    fun refusalToStart(
+        settings: KidsSettings,
+        status: BudgetStatus,
+        runtimeSeconds: Int?,
+        useStars: Boolean = true,
+    ): StopReason? {
+        status.stop?.takeIf { useStars || it != StopReason.OutOfTime }?.let { return it }
         val overrun = overrunSeconds(settings)
-        if (status.limited) {
+        if (status.limited && useStars) {
             if (runtimeSeconds != null && runtimeSeconds - status.leftSeconds > overrun) return StopReason.OutOfTime
         }
         val untilGoodnight = status.secondsUntilGoodnight
@@ -88,11 +94,14 @@ object WatchBudget {
      * Whether something already playing has to stop now. An episode that was
      * allowed to start may finish, but not run on past the allowed overrun:
      * that catches rewinding and replaying to stretch the day.
+     *
+     * Something that doesn't use stars ([useStars] false, such as a film a
+     * grown-up made free to watch) still stops for bedtime.
      */
-    fun refusalToContinue(settings: KidsSettings, usage: DayUsage, now: LocalDateTime): StopReason? {
+    fun refusalToContinue(settings: KidsSettings, usage: DayUsage, now: LocalDateTime, useStars: Boolean = true): StopReason? {
         val status = status(settings, usage, now)
         val overrun = overrunSeconds(settings)
-        if (status.limited && status.leftSeconds < -overrun) return StopReason.OutOfTime
+        if (useStars && status.limited && status.leftSeconds < -overrun) return StopReason.OutOfTime
         if (settings.bedtimeEnabled && secondsSinceGoodnight(settings, now) > overrun) return StopReason.Bedtime
         return null
     }

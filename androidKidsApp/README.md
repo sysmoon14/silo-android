@@ -25,9 +25,15 @@ Set-up, which a grown-up does once:
 
 The child's side:
 
-- **Home** has a tab for each kind of thing the profile's libraries hold:
-  Shows, Films, Songs, and Stories. Shows opens with up to two "keep watching"
-  cards. There is no search and no text a child has to read.
+- **Home** is the first tab and mixes every library in rows: "Keep watching"
+  (up to ten cards, with "Next" on a next episode), Favourites, the profile's
+  own Home rows from the Silo server, "Quick ones" (shows with short episodes
+  and short films), and a row for each section. Shows, Films, Songs, and
+  Stories each have a tab with their own rows and everything A to Z.
+- Tapping a row's name says it aloud and opens the whole row. Shows are round
+  pictures; films, stories and songs are rounded squares with a small badge.
+- **Find** has big letter keys in A to Z order and shows results from the first
+  letter. A microphone appears only when the tablet has an app that can listen.
 - **A show's page** lists episodes as numbered pictures. A tick marks a watched
   episode and a yellow outline marks the next one.
 - **The player** has three buttons (back ten seconds, pause, next episode), a
@@ -41,11 +47,13 @@ Watch limits are kept on the tablet, in minutes:
 
 - A daily allowance drains the stars as it is used. An episode that is already
   playing may finish up to an overrun (10 minutes by default) past the limit.
-  An episode that would run further than that does not start, and the goodnight
-  screen shows instead.
+  An episode that would run further than that does not start: while there is
+  time left, "That one is too long for today" offers Quick ones or Home.
 - Bedtime works the same way, against a start and end time.
-- Films can ask for the grown-ups PIN. A film a grown-up approves does not use
-  the day's stars.
+- Films follow one of three rules. "Free to watch" (the default): no PIN and no
+  stars, but they stop at bedtime. "Ask a grown-up": the PIN starts a film,
+  which then uses no stars, and films show a padlock. "Use stars": like a show,
+  and only when the film fits in what is left.
 - Stories and songs do not use the allowance, but the goodnight screen blocks
   them too.
 
@@ -58,7 +66,13 @@ the PIN:
 - **Today**: minutes watched, what was watched, "Add 15 minutes", and "Done for
   today".
 - **Screen time**: the daily allowance for weekdays and weekends, what one
-  star is worth, the overrun, bedtime, and whether films ask for a grown-up.
+  star is worth, the overrun, bedtime, and the films rule.
+- **Home rows**: a list for Home and for each tab. Switch rows off and move
+  them up or down. Rows from Silo come from the profile's Home and libraries on
+  the server; new ones are added at the bottom, switched on. The order is kept
+  on the tablet, as the phone app keeps its own.
+- **Look**: the colour of the child's side: Blue, Pink, Purple, Green, Red, or
+  Sea.
 - **Playback**: playing the next episode by itself, the screen lock, the
   loudest volume, button sounds, spoken names, and which sections Home shows.
 - **This tablet**: pinning, downloads, "Only show downloads", the PIN, the

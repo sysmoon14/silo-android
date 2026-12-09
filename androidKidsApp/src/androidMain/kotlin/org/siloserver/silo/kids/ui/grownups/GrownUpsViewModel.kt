@@ -11,7 +11,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.siloserver.silo.kids.data.DayUsage
 import org.siloserver.silo.kids.data.KidsSettings
+import org.siloserver.silo.kids.data.KidsPage
+import org.siloserver.silo.kids.data.KidsRowsStore
 import org.siloserver.silo.kids.data.KidsSettingsStore
+import org.siloserver.silo.kids.data.RowLayout
 import org.siloserver.silo.kids.data.WatchLedger
 import org.siloserver.silo.kids.limits.BudgetMonitor
 import org.siloserver.silo.kids.limits.BudgetStatus
@@ -27,6 +30,8 @@ data class GrownUpsUiState(
     val serverName: String = "",
     /** Episodes and films saved on the tablet. */
     val downloadCount: Int = 0,
+    /** Each page's rows as a grown-up arranged them. */
+    val rows: Map<KidsPage, RowLayout> = emptyMap(),
     val signingOut: Boolean = false,
     /** The tablet was signed out: go back to set-up. */
     val signedOut: Boolean = false,
@@ -44,6 +49,7 @@ class GrownUpsViewModel(
     private val settingsStore: KidsSettingsStore,
     private val ledger: WatchLedger,
     private val budget: BudgetMonitor,
+    private val rowsStore: KidsRowsStore,
     private val profileRepository: ProfileRepository,
     private val serverRegistry: ServerRegistry,
     private val authRepository: AuthRepository,
@@ -51,13 +57,15 @@ class GrownUpsViewModel(
 ) : ViewModel() {
     private val account = MutableStateFlow(Account())
 
+    private val counts = combine(downloadCount, rowsStore.layouts) { downloads, rows -> downloads to rows }
+
     val uiState: StateFlow<GrownUpsUiState> = combine(
         settingsStore.settings,
         ledger.today,
         budget.status,
         account,
-        downloadCount,
-    ) { settings, usage, status, account, downloads ->
+        counts,
+    ) { settings, usage, status, account, (downloads, rows) ->
         GrownUpsUiState(
             settings = settings,
             usage = usage,
@@ -65,13 +73,14 @@ class GrownUpsViewModel(
             childName = account.childName,
             serverName = account.serverName,
             downloadCount = downloads,
+            rows = rows,
             signingOut = account.signingOut,
             signedOut = account.signedOut,
         )
     }.stateIn(
         viewModelScope,
         SharingStarted.Eagerly,
-        GrownUpsUiState(settingsStore.settings.value, ledger.refresh(), budget.now()),
+        GrownUpsUiState(settingsStore.settings.value, ledger.refresh(), budget.now(), rows = rowsStore.layouts.value),
     )
 
     init {
@@ -93,6 +102,10 @@ class GrownUpsViewModel(
     fun setDoneForToday(done: Boolean) {
         ledger.setDoneForToday(done)
     }
+
+    fun setRowVisible(page: KidsPage, key: String, visible: Boolean) = rowsStore.setVisible(page, key, visible)
+
+    fun moveRow(page: KidsPage, key: String, up: Boolean) = rowsStore.move(page, key, up)
 
     fun isPin(pin: String): Boolean = settingsStore.isPin(pin)
 

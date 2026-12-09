@@ -32,6 +32,8 @@ import org.siloserver.silo.common.player.video.VideoPlaybackSessionCoordinator
 import org.siloserver.silo.kids.data.KidsDownloads
 import org.siloserver.silo.kids.ui.grownups.DownloadsViewModel
 import org.siloserver.silo.kids.ui.grownups.GrownUpsViewModel
+import org.siloserver.silo.kids.ui.browse.RowViewModel
+import org.siloserver.silo.kids.ui.browse.SearchViewModel
 import org.siloserver.silo.kids.ui.home.HomeViewModel
 import org.siloserver.silo.kids.ui.player.PlayerViewModel
 import org.siloserver.silo.kids.ui.show.ShowViewModel
@@ -84,6 +86,8 @@ class KidsDependencyGraphTest {
         assertNotNull(koin.get<HomeViewModel>())
         assertNotNull(koin.get<GrownUpsViewModel>())
         assertNotNull(koin.get<DownloadsViewModel>())
+        assertNotNull(koin.get<SearchViewModel>())
+        assertNotNull(koin.get<RowViewModel> { parametersOf(SavedStateHandle(mapOf("key" to "kids:Quick", "page" to "Home"))) })
         // These three read their arguments from the route they are opened on.
         val episode = parametersOf(SavedStateHandle(mapOf("contentId" to "e1", "seriesId" to "s1")))
         assertNotNull(koin.get<ShowViewModel> { episode })

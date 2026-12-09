@@ -125,21 +125,27 @@ fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit, enab
             modifier = Modifier.weight(1f),
         )
         Spacer(Modifier.width(12.dp))
-        val knob by animateDpAsState(if (checked) 22.dp else 2.dp, label = "toggle")
+        ToggleSwitch(checked, enabled = enabled)
+    }
+}
+
+/** The switch drawn at the end of a [ToggleRow]; the row itself takes the tap. */
+@Composable
+fun ToggleSwitch(checked: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    val knob by animateDpAsState(if (checked) 22.dp else 2.dp, label = "toggle")
+    Box(
+        modifier
+            .size(width = 52.dp, height = 32.dp)
+            .clip(CircleShape)
+            .background(if (checked && enabled) GrownUpsColors.ToggleOn else GrownUpsColors.ToggleOff),
+    ) {
         Box(
             Modifier
-                .size(width = 52.dp, height = 32.dp)
+                .offset { IntOffset(knob.roundToPx(), 2.dp.roundToPx()) }
+                .size(28.dp)
                 .clip(CircleShape)
-                .background(if (checked && enabled) GrownUpsColors.ToggleOn else GrownUpsColors.ToggleOff),
-        ) {
-            Box(
-                Modifier
-                    .offset { IntOffset(knob.roundToPx(), 2.dp.roundToPx()) }
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(Color.White),
-            )
-        }
+                .background(Color.White),
+        )
     }
 }
 

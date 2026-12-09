@@ -39,7 +39,12 @@ import org.siloserver.silo.common.player.PlaybackCapabilityDetector
 import org.siloserver.silo.common.player.PlaybackSessionManager
 import org.siloserver.silo.common.player.SubtitleManager
 import org.siloserver.silo.kids.BuildConfig
+import org.siloserver.silo.kids.data.KidsFavourites
+import org.siloserver.silo.kids.data.KidsRowCache
+import org.siloserver.silo.kids.data.KidsRowsStore
 import org.siloserver.silo.kids.data.KidsSettingsStore
+import org.siloserver.silo.kids.ui.browse.RowViewModel
+import org.siloserver.silo.kids.ui.browse.SearchViewModel
 import org.siloserver.silo.kids.data.WatchLedger
 import org.siloserver.silo.kids.device.KidsVoice
 import org.siloserver.silo.kids.device.VolumeCap
@@ -216,6 +221,10 @@ val kidsModule = module {
     single { KidsSettingsStore(androidContext().getSharedPreferences(KIDS_SETTINGS_PREFS, Context.MODE_PRIVATE)) }
     single { WatchLedger(androidContext().getSharedPreferences(KIDS_LEDGER_PREFS, Context.MODE_PRIVATE)) }
     single { BudgetMonitor(settings = get(), ledger = get()) }
+    // Which rows each page shows, what was opened most, and the rows' full lists while the app runs.
+    single { KidsRowsStore(androidContext().getSharedPreferences(KIDS_ROWS_PREFS, Context.MODE_PRIVATE)) }
+    single { KidsFavourites(androidContext().getSharedPreferences(KIDS_OPENED_PREFS, Context.MODE_PRIVATE)) }
+    single { KidsRowCache() }
     single { KidsVoice(androidContext(), get()) }
     single<KidsFeedback> { get<KidsVoice>() }
     single { VolumeCap(androidContext(), get()) }
@@ -265,7 +274,19 @@ val kidsModule = module {
     }
     factory { VideoPlaybackSessionCoordinator(starter = get(named(KIDS_STARTER))) }
 
-    viewModel { HomeViewModel(catalog = get(), downloads = get(), settingsStore = get(), budget = get()) }
+    viewModel {
+        HomeViewModel(
+            catalog = get(), downloads = get(), settingsStore = get(), budget = get(),
+            rowsStore = get(), rowCache = get(), opened = get(),
+        )
+    }
+    viewModel {
+        RowViewModel(
+            catalog = get(), rowCache = get(), settingsStore = get(), budget = get(), opened = get(),
+            savedStateHandle = get(),
+        )
+    }
+    viewModel { SearchViewModel(catalog = get(), downloads = get(), settingsStore = get(), budget = get(), opened = get()) }
     viewModel { ShowViewModel(catalog = get(), downloads = get(), settings = get(), savedStateHandle = get()) }
     viewModel {
         PlayerViewModel(
@@ -307,6 +328,7 @@ val kidsModule = module {
             settingsStore = get(),
             ledger = get(),
             budget = get(),
+            rowsStore = get(),
             profileRepository = get(),
             serverRegistry = get(),
             authRepository = get(),
@@ -320,6 +342,8 @@ private const val KIDS_STARTER = "kidsVideoPlaybackStarter"
 private const val KIDS_PROFILE_LAUNCH_PREFS = "silo_kids_profile_launch"
 private const val KIDS_SETTINGS_PREFS = "silo_kids_settings"
 private const val KIDS_LEDGER_PREFS = "silo_kids_ledger"
+private const val KIDS_ROWS_PREFS = "silo_kids_rows"
+private const val KIDS_OPENED_PREFS = "silo_kids_opened"
 
 /**
  * The name a grown-up sees on their phone when approving this tablet's

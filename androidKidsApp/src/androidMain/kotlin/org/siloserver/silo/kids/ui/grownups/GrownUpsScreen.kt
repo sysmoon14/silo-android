@@ -22,6 +22,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.TabletAndroid
 import androidx.compose.material.icons.rounded.WbSunny
@@ -52,6 +54,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.siloserver.silo.kids.R
+import org.siloserver.silo.kids.data.FilmRule
+import org.siloserver.silo.kids.data.KidsPage
 import org.siloserver.silo.kids.data.KidsSettings
 import org.siloserver.silo.kids.limits.StopReason
 import org.siloserver.silo.kids.ui.components.KidsOverlay
@@ -63,6 +67,8 @@ import org.siloserver.silo.kids.ui.components.StarRow
 enum class GrownUpsPage(val labelRes: Int, val icon: ImageVector) {
     Today(R.string.grownups_today, Icons.Rounded.WbSunny),
     ScreenTime(R.string.grownups_screen_time, Icons.Rounded.AccessTime),
+    Rows(R.string.grownups_rows, Icons.Rounded.ViewAgenda),
+    Look(R.string.grownups_look, Icons.Rounded.Palette),
     Playback(R.string.grownups_playback, Icons.Rounded.PlayCircleOutline),
     Tablet(R.string.grownups_tablet, Icons.Rounded.TabletAndroid),
 }
@@ -87,6 +93,8 @@ class GrownUpsActions(
     val onPinApp: (Boolean) -> Unit = {},
     val onHomeScreen: (Boolean) -> Unit = {},
     val onAndroidSettings: () -> Unit = {},
+    val onRowVisible: (page: KidsPage, key: String, visible: Boolean) -> Unit = { _, _, _ -> },
+    val onRowMove: (page: KidsPage, key: String, up: Boolean) -> Unit = { _, _, _ -> },
 )
 
 @Composable
@@ -139,6 +147,8 @@ fun GrownUpsScreen(
                 readTablet()
             },
             onAndroidSettings = controls::openAndroidSettings,
+            onRowVisible = viewModel::setRowVisible,
+            onRowMove = viewModel::moveRow,
         ),
     )
 }
@@ -219,6 +229,8 @@ fun GrownUpsContent(
                     when (page) {
                         GrownUpsPage.Today -> TodayPage(state, actions)
                         GrownUpsPage.ScreenTime -> ScreenTimePage(state.settings, actions.onChange, open)
+                        GrownUpsPage.Rows -> RowsPage(state.rows, actions.onRowVisible, actions.onRowMove)
+                        GrownUpsPage.Look -> LookPage(state.settings, actions.onChange)
                         GrownUpsPage.Playback -> PlaybackPage(state.settings, actions.onChange, open)
                         GrownUpsPage.Tablet -> TabletPage(state, tablet, actions, open)
                     }
@@ -359,8 +371,16 @@ private fun ScreenTimePage(settings: KidsSettings, onChange: ((KidsSettings) -> 
     val starChoices = STAR_MINUTES.map { Choice(it, minutesLabel(it)) }
     val overrunChoices = OVERRUN_MINUTES.map { Choice(it, stringResource(R.string.time_overrun_value, minutesLabel(it))) }
     val filmChoices = listOf(
-        Choice(true, stringResource(R.string.time_films_ask)),
-        Choice(false, stringResource(R.string.time_films_any)),
+        Choice(FilmRule.Free, stringResource(R.string.time_films_free)),
+        Choice(FilmRule.AskGrownUp, stringResource(R.string.time_films_ask)),
+        Choice(FilmRule.UseStars, stringResource(R.string.time_films_stars)),
+    )
+    val filmNote = stringResource(
+        when (settings.films) {
+            FilmRule.AskGrownUp -> R.string.time_films_note_ask
+            FilmRule.Free -> R.string.time_films_note_free
+            FilmRule.UseStars -> R.string.time_films_note_stars
+        },
     )
     val weekdays = stringResource(R.string.time_weekdays)
     val weekends = stringResource(R.string.time_weekends)
@@ -372,6 +392,7 @@ private fun ScreenTimePage(settings: KidsSettings, onChange: ((KidsSettings) -> 
 
     SettingsGroup(
         heading = stringResource(R.string.time_each_day),
+        note = filmNote,
         rows = listOf(
             {
                 ValueRow(weekdays, minutesLabel(settings.weekdayMinutes)) {
@@ -395,9 +416,9 @@ private fun ScreenTimePage(settings: KidsSettings, onChange: ((KidsSettings) -> 
                 }
             },
             {
-                ValueRow(films, filmChoices.first { it.value == settings.filmsNeedGrownUp }.label) {
+                ValueRow(films, filmChoices.first { it.value == settings.films }.label) {
                     open { close ->
-                        ChoiceSheet(films, filmChoices, settings.filmsNeedGrownUp, { v -> onChange { it.copy(filmsNeedGrownUp = v) }; close() }, close)
+                        ChoiceSheet(films, filmChoices, settings.films, { v -> onChange { it.copy(films = v) }; close() }, close)
                     }
                 }
             },

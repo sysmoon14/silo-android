@@ -22,6 +22,10 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import org.koin.android.ext.android.inject
 import org.siloserver.silo.common.network.ServerReachabilityMonitor
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import org.siloserver.silo.kids.data.KidsSettingsStore
 import org.siloserver.silo.kids.data.WatchLedger
 import org.siloserver.silo.kids.device.KidsVoice
 import org.siloserver.silo.kids.device.TabletLock
@@ -34,6 +38,8 @@ import org.siloserver.silo.kids.ui.components.LocalTabletControls
 import org.siloserver.silo.kids.ui.components.TabletControls
 import org.siloserver.silo.kids.ui.navigation.KidsNavigation
 import org.siloserver.silo.kids.ui.navigation.StartDestinationResolver
+import org.siloserver.silo.kids.ui.theme.KidsColors
+import org.siloserver.silo.kids.ui.theme.KidsPalettes
 import org.siloserver.silo.kids.ui.theme.KidsTheme
 
 class MainActivity : ComponentActivity() {
@@ -43,6 +49,7 @@ class MainActivity : ComponentActivity() {
     private val volumeCap: VolumeCap by inject()
     private val ledger: WatchLedger by inject()
     private val reachability: ServerReachabilityMonitor by inject()
+    private val settings: KidsSettingsStore by inject()
 
     /** What screens may ask of the tablet, answered by this Activity. */
     private val tabletControls = object : TabletControls {
@@ -71,6 +78,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // The colour a grown-up picked, from the first frame and whenever it changes.
+        KidsColors.palette = KidsPalettes.of(settings.settings.value.colour)
+        lifecycleScope.launch {
+            settings.settings.map { it.colour }.distinctUntilChanged().collect { KidsColors.palette = KidsPalettes.of(it) }
+        }
         setContent {
             KidsTheme {
                 KidsStage {

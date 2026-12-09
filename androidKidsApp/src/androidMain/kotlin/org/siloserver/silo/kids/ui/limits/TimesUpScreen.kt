@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.HourglassBottom
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -81,5 +83,74 @@ fun TimesUpContent(
             Text(stringResource(R.string.times_up_grownups), style = KidsType.Small, color = KidsColors.Muted)
             HoldToOpen(description = stringResource(R.string.gate_open), onOpened = onGrownUps)
         }
+    }
+}
+
+/**
+ * Something won't fit in what is left of today, but there is still time:
+ * offer the short things instead of saying goodnight.
+ */
+@Composable
+fun TooLongContent(
+    onQuickOnes: () -> Unit,
+    onHome: () -> Unit,
+    onGrownUps: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier.fillMaxSize().background(KidsColors.Ground).systemBarsPadding()) {
+        Column(
+            modifier = Modifier.align(Alignment.Center).padding(horizontal = 80.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(
+                Icons.Rounded.HourglassBottom,
+                contentDescription = null,
+                tint = KidsColors.Yellow,
+                modifier = Modifier.size(130.dp),
+            )
+            Spacer(Modifier.height(24.dp))
+            Text(
+                stringResource(R.string.too_long_title),
+                style = KidsType.Title,
+                color = KidsColors.White,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                stringResource(R.string.too_long_body),
+                style = KidsType.Heading,
+                color = KidsColors.Soft,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(36.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(48.dp)) {
+                LabelledButton(stringResource(R.string.row_quick)) {
+                    RoundButton(
+                        Icons.Rounded.Bolt,
+                        stringResource(R.string.row_quick),
+                        onQuickOnes,
+                        size = 112.dp,
+                        container = KidsColors.Yellow,
+                        content = KidsColors.OnYellow,
+                    )
+                }
+                LabelledButton(stringResource(R.string.player_home)) {
+                    RoundButton(Icons.Rounded.Home, stringResource(R.string.player_home), onHome, size = 112.dp)
+                }
+            }
+        }
+        HoldToOpen(
+            description = stringResource(R.string.gate_open),
+            onOpened = onGrownUps,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(28.dp),
+        )
+    }
+}
+
+@Composable
+private fun LabelledButton(label: String, button: @Composable () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        button()
+        Text(label, style = KidsType.Label, color = KidsColors.White)
     }
 }

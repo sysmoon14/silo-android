@@ -21,6 +21,12 @@ import org.koin.compose.viewmodel.koinViewModel
 import org.siloserver.silo.common.player.AudiobookPlayerViewModel
 import org.siloserver.silo.kids.data.KidsSettingsStore
 import org.siloserver.silo.kids.ui.components.LocalTabletControls
+import org.siloserver.silo.kids.data.KidsExtra
+import org.siloserver.silo.kids.data.KidsPage
+import org.siloserver.silo.kids.ui.browse.ItemRoutes
+import org.siloserver.silo.kids.ui.browse.RowScreen
+import org.siloserver.silo.kids.ui.browse.RowViewModel
+import org.siloserver.silo.kids.ui.browse.SearchScreen
 import org.siloserver.silo.kids.ui.grownups.DownloadsScreen
 import org.siloserver.silo.kids.ui.grownups.GrownUpsScreen
 import org.siloserver.silo.kids.ui.home.HomeRoutes
@@ -50,6 +56,9 @@ object KidsRoute {
     const val HOME = "home"
     const val GROWN_UPS = "grown-ups"
     const val DOWNLOADS = "grown-ups/downloads"
+    const val SEARCH = "search"
+    const val ROW = "row/{${RowViewModel.ARG_KEY}}?${RowViewModel.ARG_PAGE}={${RowViewModel.ARG_PAGE}}" +
+        "&${RowViewModel.ARG_TITLE}={${RowViewModel.ARG_TITLE}}"
 
     private const val LIBRARY = "libraryId"
     const val SHOW = "show/{${ShowViewModel.ARG_SERIES}}?$LIBRARY={$LIBRARY}"
@@ -64,12 +73,16 @@ object KidsRoute {
     fun story(contentId: String, libraryId: Int?): String =
         "story/${Uri.encode(contentId)}" + libraryId?.let { "?$LIBRARY=$it" }.orEmpty()
 
+    fun row(key: String, page: KidsPage, title: String?): String =
+        "row/${Uri.encode(key)}?${RowViewModel.ARG_PAGE}=${page.name}" +
+            title?.let { "&${RowViewModel.ARG_TITLE}=${Uri.encode(it)}" }.orEmpty()
+
     fun player(contentId: String, approved: Boolean = false, audio: Boolean = false): String =
         "player/${Uri.encode(contentId)}?${PlayerViewModel.ARG_APPROVED}=$approved&${PlayerViewModel.ARG_AUDIO}=$audio"
 
     /** The child's own screens: where the tablet should be held in the app. */
     fun isChildSide(route: String?): Boolean =
-        route == HOME || route == SHOW || route == STORY || route == PLAYER
+        route == HOME || route == SHOW || route == STORY || route == PLAYER || route == SEARCH || route == ROW
 }
 
 /**
@@ -108,6 +121,18 @@ fun KidsNavigation(startDestination: String, navController: NavHostController = 
         if (route != null) wasChildSide = childSide
     }
 
+    // What a tap on a show, film, episode, story or song opens, from any of the child's screens.
+    val itemRoutes = remember(navController) {
+        ItemRoutes(
+            onShow = { id, library -> navController.navigate(KidsRoute.show(id, library)) },
+            onWatch = { id, approved -> navController.navigate(KidsRoute.player(id, approved = approved)) },
+            onStory = { id, library -> navController.navigate(KidsRoute.story(id, library)) },
+            onSong = { id -> navController.navigate(KidsRoute.player(id, audio = true)) },
+        )
+    }
+    // From the goodnight screen anywhere: to the grown-ups' pages, with Home underneath.
+    val toGrownUps = { navController.navigate(KidsRoute.GROWN_UPS) { popUpTo(KidsRoute.HOME) } }
+
     NavHost(navController = navController, startDestination = startDestination) {
         setUp(navController, settings)
         composable(KidsRoute.HOME) {
@@ -116,12 +141,30 @@ fun KidsNavigation(startDestination: String, navController: NavHostController = 
             HomeScreen(
                 viewModel = koinViewModel(),
                 routes = HomeRoutes(
-                    onShow = { id, library -> navController.navigate(KidsRoute.show(id, library)) },
-                    onWatch = { id, approved -> navController.navigate(KidsRoute.player(id, approved = approved)) },
-                    onStory = { id, library -> navController.navigate(KidsRoute.story(id, library)) },
-                    onSong = { id -> navController.navigate(KidsRoute.player(id, audio = true)) },
+                    items = itemRoutes,
+                    onRow = { row, page -> navController.navigate(KidsRoute.row(row.key, page, row.title)) },
+                    onSearch = { navController.navigate(KidsRoute.SEARCH) },
                     onGrownUps = { navController.navigate(KidsRoute.GROWN_UPS) },
                 ),
+            )
+        }
+        composable(
+            KidsRoute.ROW,
+            arguments = listOf(optional(RowViewModel.ARG_PAGE), optional(RowViewModel.ARG_TITLE)),
+        ) {
+            RowScreen(
+                viewModel = koinViewModel(),
+                routes = itemRoutes,
+                onBack = { navController.popBackStack() },
+                onGrownUps = toGrownUps,
+            )
+        }
+        composable(KidsRoute.SEARCH) {
+            SearchScreen(
+                viewModel = koinViewModel(),
+                routes = itemRoutes,
+                onBack = { navController.popBackStack() },
+                onGrownUps = toGrownUps,
             )
         }
         composable(KidsRoute.SHOW, arguments = listOf(optional("libraryId"))) {
@@ -138,8 +181,11 @@ fun KidsNavigation(startDestination: String, navController: NavHostController = 
             PlayerScreen(
                 viewModel = koinViewModel(),
                 onExit = { navController.popBackStack() },
-                onGrownUps = {
-                    navController.navigate(KidsRoute.GROWN_UPS) { popUpTo(KidsRoute.HOME) }
+                onGrownUps = toGrownUps,
+                onQuickOnes = {
+                    navController.navigate(KidsRoute.row(KidsExtra.Quick.key, KidsPage.Home, title = null)) {
+                        popUpTo(KidsRoute.PLAYER) { inclusive = true }
+                    }
                 },
             )
         }

@@ -94,8 +94,9 @@ import org.siloserver.silo.kids.ui.components.NumberBadge
 import org.siloserver.silo.kids.ui.components.RoundButton
 import org.siloserver.silo.kids.ui.components.StarRow
 import org.siloserver.silo.kids.ui.grownups.GrownUpsGate
-import org.siloserver.silo.kids.ui.home.PlayDisc
+import org.siloserver.silo.kids.ui.browse.PlayDisc
 import org.siloserver.silo.kids.ui.limits.TimesUpContent
+import org.siloserver.silo.kids.ui.limits.TooLongContent
 import org.siloserver.silo.kids.ui.theme.KidsColors
 import org.siloserver.silo.kids.ui.theme.KidsType
 
@@ -112,7 +113,12 @@ private const val SKIP_BACK_MILLIS = 10_000L
  */
 @OptIn(UnstableApi::class)
 @Composable
-fun PlayerScreen(viewModel: PlayerViewModel, onExit: () -> Unit, onGrownUps: () -> Unit) {
+fun PlayerScreen(
+    viewModel: PlayerViewModel,
+    onExit: () -> Unit,
+    onGrownUps: () -> Unit,
+    onQuickOnes: () -> Unit = onExit,
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val holder: ActivePlayerHolder = koinInject()
@@ -258,6 +264,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, onExit: () -> Unit, onGrownUps: () 
                 onReplay = viewModel::replay,
                 onRetry = viewModel::retry,
                 onGrownUps = { gate = true },
+                onQuickOnes = onQuickOnes,
             ),
         )
         if (gate) {
@@ -284,6 +291,8 @@ class PlayerActions(
     val onReplay: () -> Unit,
     val onRetry: () -> Unit,
     val onGrownUps: () -> Unit,
+    /** From "too long for today": the row of short things. */
+    val onQuickOnes: () -> Unit = {},
 )
 
 /** Everything drawn over the picture. */
@@ -304,6 +313,7 @@ fun PlayerContent(
             onGrownUps = actions.onGrownUps,
             onHome = actions.onExit,
         )
+        PlayerStage.TooLong -> TooLongContent(onQuickOnes = actions.onQuickOnes, onHome = actions.onExit, onGrownUps = actions.onGrownUps)
         PlayerStage.Problem -> Problem(state.offline, actions)
     }
 }

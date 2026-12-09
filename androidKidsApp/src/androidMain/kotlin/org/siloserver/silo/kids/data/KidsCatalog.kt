@@ -1,9 +1,12 @@
 package org.siloserver.silo.kids.data
 
 import org.siloserver.silo.model.catalog.BrowseItem
+import org.siloserver.silo.model.catalog.CatalogQueryGroup
+import org.siloserver.silo.model.catalog.CatalogQueryRule
 import org.siloserver.silo.model.catalog.EpisodeListItem
 import org.siloserver.silo.model.catalog.sortedForDisplay
 import org.siloserver.silo.model.personal.UserLibrary
+import org.siloserver.silo.model.section.ResolvedSection
 import org.siloserver.silo.model.section.SectionItem
 import org.siloserver.silo.network.ApiResult
 import org.siloserver.silo.network.apiv2.CatalogContinuationV2
@@ -26,24 +29,38 @@ data class KidsTile(
     val runtimeMinutes: Int? = null,
 )
 
-/** Something part-watched, or the next episode of a show on the go: Home's big cards. */
-data class KeepWatching(
-    /** The episode or film to play. */
-    val contentId: String,
-    /** The show it belongs to, or null for a film. */
-    val seriesId: String?,
-    /** The show's or film's name. */
+/** The same tile as a row item. */
+fun KidsTile.toItem(): KidsItem = KidsItem(
+    id = id,
+    kind = when (section) {
+        KidsSection.Shows -> ItemKind.Show
+        KidsSection.Films -> ItemKind.Film
+        KidsSection.Songs -> ItemKind.Song
+        KidsSection.Stories -> ItemKind.Story
+    },
+    title = title,
+    artUrl = artUrl,
+    thumbhash = thumbhash,
+    libraryId = libraryId,
+    runtimeMinutes = runtimeMinutes,
+)
+
+/** A row from the Silo server: this profile's own Home rows, or a library's. */
+data class SiloRow(
+    val id: String,
     val title: String,
-    val seasonNumber: Int?,
-    val episodeNumber: Int?,
-    val artUrl: String?,
-    val thumbhash: String?,
-    /** How far through, from 0 to 1. */
-    val progress: Float,
-    val runtimeMinutes: Int?,
-) {
-    val isFilm: Boolean get() = seriesId == null
-}
+    /** Null for a Home row. */
+    val libraryId: Int?,
+    val items: List<KidsItem>,
+)
+
+/** What the profile's Home on the server holds, shaped for Silo Kids. */
+data class SiloHome(
+    /** Part-watched episodes and films, and next episodes, newest first. */
+    val keepWatching: List<KidsItem>,
+    /** Every other Home row, in the server's order. */
+    val rows: List<SiloRow>,
+)
 
 data class KidsEpisode(
     val contentId: String,
@@ -130,19 +147,73 @@ class KidsCatalog(
         return Loaded.Ok(tiles.sorted())
     }
 
-    /** Part-watched episodes and films, and next episodes, newest first. Empty when there are none or the server can't say. */
-    suspend fun keepWatching(): List<KeepWatching> {
-        val owner = runCatching { sections.captureHomeAuthority() }.getOrNull() ?: return emptyList()
-        val result = sections.getHomeSections(owner) as? ApiResult.Success ?: return emptyList()
-        return result.data.sections
-            .filter { section -> PROGRESS_ROWS.any { it in section.id.lowercase() || it in section.sectionType.lowercase() } }
+    /**
+     * The profile's Home rows on the server, with the part-watched ones pulled
+     * out for the big cards. Null when the server can't say.
+     */
+    suspend fun home(): SiloHome? {
+        val owner = runCatching { sections.captureHomeAuthority() }.getOrNull() ?: return null
+        val result = sections.getHomeSections(owner) as? ApiResult.Success ?: return null
+        val (progress, others) = result.data.sections.partition { it.isProgressRow() }
+        val keepWatching = progress
             .flatMap { it.items }
             .filter { it.type.lowercase() in PLAYABLE_VIDEO_TYPES }
             .distinctBy { it.contentId }
             // One card per show: the first is the one the server put first.
             .distinctBy { it.seriesId ?: it.contentId }
-            .map { it.toKeepWatching() }
+            .mapNotNull { it.toKeepWatching() }
+        return SiloHome(keepWatching, others.map { it.toRow(libraryId = null, librarySection = null) })
     }
+
+    /** A library's own rows on the server, in its order; part-watched rows are left to the big cards. */
+    suspend fun libraryRows(library: UserLibrary, section: KidsSection): List<SiloRow> {
+        val owner = runCatching { sections.captureLibrarySectionAuthority() }.getOrNull() ?: return emptyList()
+        val result = sections.getLibrarySections(library.id, owner) as? ApiResult.Success ?: return emptyList()
+        return result.data.sections
+            .filterNot { it.isProgressRow() }
+            .map { it.toRow(library.id, section) }
+    }
+
+    /** Everything in one Silo row, for its own page. */
+    suspend fun rowItems(libraryId: Int?, sectionId: String, librarySection: KidsSection?): Loaded<List<KidsItem>> {
+        val owner = runCatching {
+            if (libraryId == null) sections.captureHomeAuthority() else sections.captureLibrarySectionAuthority()
+        }.getOrNull() ?: return Loaded.Failed
+        val items = ArrayList<KidsItem>()
+        var continuation: CatalogContinuationV2? = null
+        do {
+            when (val page = sections.getSectionCatalogItems(libraryId, sectionId, owner, continuation)) {
+                is ApiResult.Success -> {
+                    page.data.items.mapNotNullTo(items) { it.toItem(libraryId, librarySection) }
+                    continuation = page.data.continuation.takeIf { page.data.hasMore }
+                }
+                is ApiResult.NetworkError -> return if (items.isEmpty()) Loaded.Offline else Loaded.Ok(items)
+                is ApiResult.Error -> return if (items.isEmpty()) Loaded.Failed else Loaded.Ok(items)
+            }
+        } while (continuation != null && items.size < MAX_TILES)
+        return Loaded.Ok(items.distinctBy { it.id })
+    }
+
+    /** What this profile marked as a favourite in Silo: shows, films and stories. */
+    suspend fun favourites(): List<KidsItem> {
+        val favourite = listOf(
+            CatalogQueryGroup(rules = listOf(CatalogQueryRule(field = "favorited", op = "is", value = true))),
+        )
+        return FAVOURITE_TYPES.flatMap { (mediaType, section) ->
+            val page = catalog.browse(mediaType = mediaType, sort = "title", order = "asc", limit = PAGE_SIZE, queryGroups = favourite)
+            (page as? ApiResult.Success)?.data?.items.orEmpty().mapNotNull { it.toItem(libraryId = null, librarySection = section) }
+        }.distinctBy { it.id }
+    }
+
+    /** Shows, films, stories and songs whose names match [query]. */
+    suspend fun search(query: String): Loaded<List<KidsItem>> =
+        when (val result = catalog.browse(query = query, limit = SEARCH_LIMIT)) {
+            is ApiResult.Success -> Loaded.Ok(
+                result.data.items.mapNotNull { it.toItem(libraryId = null, librarySection = null) }.distinctBy { it.id },
+            )
+            is ApiResult.NetworkError -> Loaded.Offline
+            is ApiResult.Error -> Loaded.Failed
+        }
 
     suspend fun show(seriesId: String, libraryId: Int?): Loaded<KidsShow> {
         val detail = when (val result = catalog.getItemDetail(seriesId, libraryId)) {
@@ -199,25 +270,80 @@ class KidsCatalog(
         runtimeMinutes = runtime,
     )
 
-    private fun SectionItem.toKeepWatching(): KeepWatching {
-        val film = seriesId == null
+    private fun ResolvedSection.isProgressRow(): Boolean =
+        PROGRESS_ROWS.any { it in id.lowercase() || it in sectionType.lowercase() }
+
+    private fun ResolvedSection.toRow(libraryId: Int?, librarySection: KidsSection?) = SiloRow(
+        id = id,
+        title = title,
+        libraryId = libraryId,
+        items = items.mapNotNull { it.toItem(libraryId, librarySection) }.distinctBy { it.id },
+    )
+
+    private fun SectionItem.toKeepWatching(): KidsItem? {
+        val kind = if (seriesId == null) ItemKind.Film else ItemKind.Episode
+        val progress = fraction(positionSeconds, durationSeconds)
         // A wide picture suits the card: the episode's own still, else the show's backdrop.
         val wide = backdropUrl ?: seriesBackdropUrl
-        return KeepWatching(
-            contentId = contentId,
-            seriesId = seriesId,
-            title = if (film) title else seriesTitle ?: title,
-            seasonNumber = seasonNumber,
-            episodeNumber = episodeNumber,
-            artUrl = wide ?: posterUrl ?: seriesPosterUrl,
-            thumbhash = when {
+        return KidsItem(
+            id = contentId,
+            kind = kind,
+            title = if (kind == ItemKind.Film) title else seriesTitle ?: title,
+            artUrl = seriesPosterUrl ?: posterUrl,
+            thumbhash = if (seriesPosterUrl != null) seriesPosterThumbhash else posterThumbhash,
+            wideArtUrl = wide ?: posterUrl ?: seriesPosterUrl,
+            wideThumbhash = when {
                 backdropUrl != null -> backdropThumbhash
                 seriesBackdropUrl != null -> seriesBackdropThumbhash
                 posterUrl != null -> posterThumbhash
                 else -> seriesPosterThumbhash
             },
-            progress = fraction(positionSeconds, durationSeconds),
             runtimeMinutes = runtime ?: durationSeconds?.let { (it / 60).toInt() },
+            seriesId = seriesId,
+            episodeNumber = episodeNumber,
+            progress = progress,
+            upNext = kind == ItemKind.Episode && progress <= 0.01f,
+        )
+    }
+
+    private fun SectionItem.toItem(libraryId: Int?, librarySection: KidsSection?): KidsItem? {
+        val kind = kindOf(type, librarySection) ?: return null
+        val episode = kind == ItemKind.Episode
+        return KidsItem(
+            id = contentId,
+            kind = kind,
+            title = if (episode) seriesTitle ?: title else title,
+            artUrl = if (episode) backdropUrl ?: seriesBackdropUrl ?: posterUrl else posterUrl ?: backdropUrl,
+            thumbhash = if (episode) {
+                if (backdropUrl != null) backdropThumbhash else if (seriesBackdropUrl != null) seriesBackdropThumbhash else posterThumbhash
+            } else {
+                if (posterUrl != null) posterThumbhash else backdropThumbhash
+            },
+            libraryId = libraryId,
+            runtimeMinutes = runtime,
+            seriesId = seriesId,
+            episodeNumber = episodeNumber,
+            progress = fraction(positionSeconds, durationSeconds),
+        )
+    }
+
+    private fun BrowseItem.toItem(libraryId: Int?, librarySection: KidsSection?): KidsItem? {
+        val kind = kindOf(type, librarySection) ?: return null
+        val episode = kind == ItemKind.Episode
+        return KidsItem(
+            id = contentId,
+            kind = kind,
+            title = if (episode) seriesTitle ?: title else title,
+            artUrl = if (episode) backdropUrl ?: seriesBackdropUrl ?: posterUrl else posterUrl ?: backdropUrl,
+            thumbhash = if (episode) {
+                if (backdropUrl != null) backdropThumbhash else if (seriesBackdropUrl != null) seriesBackdropThumbhash else posterThumbhash
+            } else {
+                if (posterUrl != null) posterThumbhash else backdropThumbhash
+            },
+            libraryId = libraryId,
+            runtimeMinutes = runtime,
+            seriesId = seriesId,
+            episodeNumber = episodeNumber,
         )
     }
 
@@ -243,7 +369,14 @@ class KidsCatalog(
         private const val PAGE_SIZE = 100
         private const val MAX_TILES = 400
         private val PROGRESS_ROWS = listOf("continue", "in_progress", "next_up", "up_next")
+        private const val SEARCH_LIMIT = 60
         private val PLAYABLE_VIDEO_TYPES = setOf("episode", "movie")
+        private val FAVOURITE_TYPES = listOf(
+            "series" to KidsSection.Shows,
+            "movie" to KidsSection.Films,
+            "audiobook" to KidsSection.Stories,
+        )
+        private val SONG_TYPES = setOf("track", "song", "album", "music", "audio")
         private val SHOW_LIBRARIES = setOf("series", "show", "shows", "tv")
         private val FILM_LIBRARIES = setOf("movie", "movies")
         private val MIXED_LIBRARIES = setOf("video", "mixed")
@@ -258,6 +391,24 @@ class KidsCatalog(
             in SONG_LIBRARIES -> setOf(KidsSection.Songs)
             in STORY_LIBRARIES -> setOf(KidsSection.Stories)
             else -> emptySet()
+        }
+
+        /**
+         * What a tap on an item of this [type] should do. Types the app has no
+         * screen for (collections, people, books) give null and are left out,
+         * unless the library they come from says what they are.
+         */
+        fun kindOf(type: String, librarySection: KidsSection?): ItemKind? = when (type.trim().lowercase()) {
+            in SHOW_LIBRARIES -> ItemKind.Show
+            "movie", "film" -> ItemKind.Film
+            "episode" -> ItemKind.Episode
+            in STORY_LIBRARIES -> ItemKind.Story
+            in SONG_TYPES -> ItemKind.Song
+            else -> when (librarySection) {
+                KidsSection.Songs -> ItemKind.Song
+                KidsSection.Stories -> ItemKind.Story
+                else -> null
+            }
         }
 
         private fun mediaTypeFor(section: KidsSection): String? = when (section) {

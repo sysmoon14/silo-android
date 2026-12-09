@@ -1,7 +1,6 @@
 package org.siloserver.silo.kids.ui.home
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,63 +17,60 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.Movie
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.SortByAlpha
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import org.siloserver.silo.common.ui.components.DefaultArtworkKind
 import org.siloserver.silo.kids.R
-import org.siloserver.silo.kids.data.KeepWatching
+import org.siloserver.silo.kids.data.KidsItem
+import org.siloserver.silo.kids.data.KidsPage
+import org.siloserver.silo.kids.data.KidsRow
 import org.siloserver.silo.kids.data.KidsSection
-import org.siloserver.silo.kids.data.KidsTile
 import org.siloserver.silo.kids.limits.BudgetStatus
+import org.siloserver.silo.kids.ui.browse.ItemRoutes
+import org.siloserver.silo.kids.ui.browse.ItemRow
+import org.siloserver.silo.kids.ui.browse.ItemTile
+import org.siloserver.silo.kids.ui.browse.OpensItems
+import org.siloserver.silo.kids.ui.browse.RowHeading
+import org.siloserver.silo.kids.ui.browse.columnsFor
+import org.siloserver.silo.kids.ui.browse.icon
+import org.siloserver.silo.kids.ui.browse.locks
 import org.siloserver.silo.kids.ui.components.HoldToOpen
-import org.siloserver.silo.kids.ui.components.KidsArt
 import org.siloserver.silo.kids.ui.components.KidsPrimaryButton
-import org.siloserver.silo.kids.ui.components.KidsProgressBar
 import org.siloserver.silo.kids.ui.components.LocalKidsFeedback
-import org.siloserver.silo.kids.ui.components.NumberBadge
-import org.siloserver.silo.kids.ui.components.RoundTile
+import org.siloserver.silo.kids.ui.components.RoundButton
 import org.siloserver.silo.kids.ui.components.StarRow
 import org.siloserver.silo.kids.ui.grownups.GrownUpsGate
 import org.siloserver.silo.kids.ui.limits.TimesUpContent
@@ -83,11 +79,10 @@ import org.siloserver.silo.kids.ui.theme.KidsType
 
 /** Where a tap on Home leads. */
 class HomeRoutes(
-    val onShow: (seriesId: String, libraryId: Int?) -> Unit,
-    /** [approved] is true when a grown-up has just entered the PIN for it. */
-    val onWatch: (contentId: String, approved: Boolean) -> Unit,
-    val onStory: (contentId: String, libraryId: Int?) -> Unit,
-    val onSong: (contentId: String) -> Unit,
+    val items: ItemRoutes,
+    /** A row's own page, with everything in it. */
+    val onRow: (row: KidsRow, page: KidsPage) -> Unit,
+    val onSearch: () -> Unit,
     val onGrownUps: () -> Unit,
 )
 
@@ -100,28 +95,15 @@ fun HomeScreen(viewModel: HomeViewModel, routes: HomeRoutes) {
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
+    var gateForSettings by rememberSaveable { mutableStateOf(false) }
 
-    // What the PIN, once entered, opens: settings, or the film that was tapped.
-    var gateForSettings by remember { mutableStateOf(false) }
-    var gateForFilm by remember { mutableStateOf<String?>(null) }
-
-    fun watchFilm(contentId: String) {
-        if (state.settings.filmsNeedGrownUp) gateForFilm = contentId else routes.onWatch(contentId, false)
-    }
-
-    Box(Modifier.fillMaxSize()) {
+    OpensItems(routes.items, state.settings, viewModel::isPin, onOpened = viewModel::onOpened) { open ->
         HomeContent(
             state = state,
-            onSection = viewModel::select,
-            onTile = { tile ->
-                when (tile.section) {
-                    KidsSection.Shows -> routes.onShow(tile.id, tile.libraryId)
-                    KidsSection.Films -> watchFilm(tile.id)
-                    KidsSection.Stories -> routes.onStory(tile.id, tile.libraryId)
-                    KidsSection.Songs -> routes.onSong(tile.id)
-                }
-            },
-            onKeepWatching = { card -> if (card.isFilm) watchFilm(card.contentId) else routes.onWatch(card.contentId, false) },
+            onPage = viewModel::select,
+            onItem = open,
+            onRow = { row -> routes.onRow(row, state.selected) },
+            onSearch = routes.onSearch,
             onGrownUps = { gateForSettings = true },
             onRetry = viewModel::load,
         )
@@ -135,27 +117,16 @@ fun HomeScreen(viewModel: HomeViewModel, routes: HomeRoutes) {
                 onDismiss = { gateForSettings = false },
             )
         }
-        gateForFilm?.let { film ->
-            GrownUpsGate(
-                isPin = viewModel::isPin,
-                onPassed = {
-                    gateForFilm = null
-                    routes.onWatch(film, true)
-                },
-                onDismiss = { gateForFilm = null },
-                title = stringResource(R.string.gate_film_title),
-                subtitle = stringResource(R.string.gate_film_subtitle),
-            )
-        }
     }
 }
 
 @Composable
 fun HomeContent(
     state: HomeUiState,
-    onSection: (KidsSection) -> Unit,
-    onTile: (KidsTile) -> Unit,
-    onKeepWatching: (KeepWatching) -> Unit,
+    onPage: (KidsPage) -> Unit,
+    onItem: (KidsItem) -> Unit,
+    onRow: (KidsRow) -> Unit,
+    onSearch: () -> Unit,
     onGrownUps: () -> Unit,
     onRetry: () -> Unit,
 ) {
@@ -167,47 +138,128 @@ fun HomeContent(
     val feedback = LocalKidsFeedback.current
     Row(Modifier.fillMaxSize()) {
         Rail(
-            sections = state.sections,
+            pages = state.pages,
             selected = state.selected,
-            onSection = { section, name ->
+            onPage = { page, name ->
                 feedback.tap()
                 feedback.say(name)
-                onSection(section)
+                onPage(page)
             },
             onGrownUps = onGrownUps,
         )
-        Box(Modifier.weight(1f).fillMaxHeight().systemBarsPadding()) {
-            when {
-                state.loading -> CircularProgressIndicator(
-                    Modifier.align(Alignment.Center).size(64.dp),
-                    color = KidsColors.Yellow,
-                    strokeWidth = 6.dp,
-                )
-                state.problem != null -> Problem(state.problem, state.savedOnly, onRetry, Modifier.align(Alignment.Center))
-                else -> Shelf(
-                    state = state,
-                    onTile = { tile ->
+        Column(Modifier.weight(1f).fillMaxHeight().systemBarsPadding()) {
+            val ready = !state.loading && state.problem == null
+            TopBar(
+                title = if (ready) stringResource(state.selected.label()) else "",
+                status = state.status?.takeIf { it.limited && ready },
+                savedOnly = state.savedOnly && ready,
+                onSearch = if (ready) {
+                    {
                         feedback.tap()
-                        feedback.say(tile.title)
-                        onTile(tile)
-                    },
-                    onKeepWatching = { card ->
-                        feedback.tap()
-                        feedback.say(card.title)
-                        onKeepWatching(card)
-                    },
-                )
+                        onSearch()
+                    }
+                } else {
+                    null
+                },
+            )
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    state.loading -> CircularProgressIndicator(
+                        Modifier.align(Alignment.Center).size(64.dp),
+                        color = KidsColors.Yellow,
+                        strokeWidth = 6.dp,
+                    )
+                    state.problem != null -> Problem(state.problem, state.savedOnly, onRetry, Modifier.align(Alignment.Center))
+                    else -> Rows(
+                        state = state,
+                        onItem = { item ->
+                            feedback.tap()
+                            feedback.say(item.title)
+                            onItem(item)
+                        },
+                        onHeading = { row, name ->
+                            feedback.tap()
+                            feedback.say(name)
+                            // On Home, a section's row leads to its page; any other row to its own page.
+                            val section = row.extra?.section
+                            if (section != null) onPage(KidsPage.of(section)) else onRow(row)
+                        },
+                    )
+                }
             }
-            state.status?.takeIf { it.limited && state.problem == null && !state.loading }?.let { status ->
-                Stars(status, Modifier.align(Alignment.TopEnd).padding(top = 22.dp, end = 32.dp))
+        }
+    }
+}
+
+@Composable
+private fun TopBar(title: String, status: BudgetStatus?, savedOnly: Boolean, onSearch: (() -> Unit)?) {
+    Row(
+        Modifier.fillMaxWidth().height(96.dp).padding(start = 36.dp, end = 28.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        Text(title, style = KidsType.Title, color = KidsColors.White, maxLines = 1)
+        if (savedOnly) {
+            Icon(
+                Icons.Rounded.CloudOff,
+                contentDescription = stringResource(R.string.home_saved_only),
+                tint = KidsColors.Muted,
+                modifier = Modifier.size(30.dp),
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        status?.let { Stars(it) }
+        if (onSearch != null) {
+            RoundButton(
+                Icons.Rounded.Search,
+                stringResource(R.string.search_open),
+                onSearch,
+                size = 68.dp,
+                container = KidsColors.Panel,
+                content = KidsColors.White,
+            )
+        }
+    }
+}
+
+/** The page's rows, then on a section's page everything in it from A to Z. */
+@Composable
+private fun Rows(state: HomeUiState, onItem: (KidsItem) -> Unit, onHeading: (KidsRow, String) -> Unit) {
+    val listState = rememberLazyListState()
+    // A new page starts at its top.
+    LaunchedEffect(state.selected) { listState.scrollToItem(0) }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val tile = 150.dp
+        val gap = 22.dp
+        val columns = columnsFor(maxWidth - 72.dp, tile, gap)
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 4.dp, bottom = 36.dp),
+            verticalArrangement = Arrangement.spacedBy(28.dp),
+        ) {
+            items(state.rows, key = { it.key }) { row ->
+                ItemRow(row, state.settings, onHeading = onHeading, onItem = onItem)
             }
-            if (state.savedOnly && state.problem == null && !state.loading) {
-                Icon(
-                    Icons.Rounded.CloudOff,
-                    contentDescription = stringResource(R.string.home_saved_only),
-                    tint = KidsColors.Muted,
-                    modifier = Modifier.align(Alignment.TopStart).padding(top = 26.dp, start = 36.dp).size(30.dp),
-                )
+            val section = state.selected.section
+            if (section != null && state.all.isNotEmpty()) {
+                item(key = "all-heading") {
+                    RowHeading(
+                        Icons.Rounded.SortByAlpha,
+                        stringResource(R.string.row_all),
+                        onClick = null,
+                        modifier = Modifier.padding(start = 28.dp),
+                    )
+                }
+                // The grid is drawn a line at a time, so it scrolls with the rows above it.
+                val lines = state.all.chunked(columns)
+                items(lines.size, key = { "all-$it" }) { index ->
+                    Row(Modifier.padding(horizontal = 36.dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        lines[index].forEach { item ->
+                            ItemTile(item, onClick = { onItem(item) }, size = tile, locked = state.settings.locks(item))
+                        }
+                    }
+                }
             }
         }
     }
@@ -225,11 +277,13 @@ private fun Stars(status: BudgetStatus, modifier: Modifier = Modifier) {
 
 @Composable
 private fun Rail(
-    sections: List<KidsSection>,
-    selected: KidsSection,
-    onSection: (KidsSection, String) -> Unit,
+    pages: List<KidsPage>,
+    selected: KidsPage,
+    onPage: (KidsPage, String) -> Unit,
     onGrownUps: () -> Unit,
 ) {
+    // Five tabs need smaller discs to fit a short tablet.
+    val disc = if (pages.size > 4) 70.dp else 84.dp
     Column(
         modifier = Modifier
             .width(148.dp)
@@ -246,14 +300,14 @@ private fun Rail(
         )
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
+            verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // One tab is no choice: the rail stays clear until there are two.
-            if (sections.size > 1) {
-                sections.forEach { section ->
-                    val name = stringResource(section.label())
-                    RailTab(section.icon(), name, section == selected) { onSection(section, name) }
+            // Home and one section is no choice: the rail stays clear until there are two sections.
+            if (pages.size > 2) {
+                pages.forEach { page ->
+                    val name = stringResource(page.label())
+                    RailTab(page.icon(), name, page == selected, disc) { onPage(page, name) }
                 }
             }
         }
@@ -262,19 +316,19 @@ private fun Rail(
 }
 
 @Composable
-private fun RailTab(icon: ImageVector, name: String, selected: Boolean, onClick: () -> Unit) {
+private fun RailTab(icon: ImageVector, name: String, selected: Boolean, disc: Dp, onClick: () -> Unit) {
     Column(
         modifier = Modifier
             .clip(RoundedCornerShape(24.dp))
             .clickable(role = Role.Tab, onClick = onClick)
             .semantics { this.selected = selected }
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .padding(horizontal = 10.dp, vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Box(
             Modifier
-                .size(84.dp)
+                .size(disc)
                 .clip(CircleShape)
                 .background(if (selected) KidsColors.Yellow else KidsColors.Panel),
             contentAlignment = Alignment.Center,
@@ -283,117 +337,10 @@ private fun RailTab(icon: ImageVector, name: String, selected: Boolean, onClick:
                 icon,
                 contentDescription = null,
                 tint = if (selected) KidsColors.OnYellow else KidsColors.White,
-                modifier = Modifier.size(46.dp),
+                modifier = Modifier.size(disc * 0.55f),
             )
         }
         Text(name, style = KidsType.Small, color = if (selected) KidsColors.White else KidsColors.Muted, maxLines = 1)
-    }
-}
-
-/** The cards and tiles of the selected tab. */
-@Composable
-private fun Shelf(state: HomeUiState, onTile: (KidsTile) -> Unit, onKeepWatching: (KeepWatching) -> Unit) {
-    val kind = state.selected.artwork()
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val cards = state.keepWatching
-        if (cards.isNotEmpty()) {
-            // Tall tablets give the cards the spare height; the row of tiles keeps its size.
-            val tileSize = 150.dp
-            val rowHeight = tileSize + 62.dp
-            val cardHeight = (maxHeight - rowHeight - 60.dp - 72.dp).coerceIn(220.dp, 420.dp)
-            Column(Modifier.fillMaxSize().padding(top = 72.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().height(cardHeight).padding(horizontal = 36.dp),
-                    horizontalArrangement = Arrangement.spacedBy(24.dp),
-                ) {
-                    KeepWatchingCard(cards[0], big = true, onClick = { onKeepWatching(cards[0]) }, modifier = Modifier.weight(1.55f))
-                    if (cards.size > 1) {
-                        KeepWatchingCard(cards[1], big = false, onClick = { onKeepWatching(cards[1]) }, modifier = Modifier.weight(1f))
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth().height(rowHeight),
-                    contentPadding = PaddingValues(horizontal = 36.dp),
-                    horizontalArrangement = Arrangement.spacedBy(22.dp),
-                ) {
-                    items(state.tiles, key = { it.id }) { tile ->
-                        RoundTile(tile.title, tile.artUrl, tile.thumbhash, { onTile(tile) }, size = tileSize, kind = kind)
-                    }
-                }
-                Spacer(Modifier.height(24.dp))
-            }
-        } else if (state.tilesLoading) {
-            CircularProgressIndicator(Modifier.align(Alignment.Center).size(64.dp), color = KidsColors.Yellow, strokeWidth = 6.dp)
-        } else {
-            // No cards: the tiles take the whole stage, two rows deep.
-            val rows = if (state.tiles.size > 4) 2 else 1
-            val available = maxHeight - 96.dp - 24.dp
-            val tileSize = ((available / rows) - 62.dp - 16.dp).coerceIn(140.dp, 230.dp)
-            val gridHeight = (tileSize + 62.dp) * rows + 20.dp * (rows - 1)
-            LazyHorizontalGrid(
-                rows = GridCells.Fixed(rows),
-                modifier = Modifier.align(Alignment.Center).fillMaxWidth().height(gridHeight).padding(top = 24.dp),
-                contentPadding = PaddingValues(horizontal = 40.dp),
-                horizontalArrangement = Arrangement.spacedBy(30.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-            ) {
-                items(state.tiles, key = { it.id }) { tile ->
-                    RoundTile(tile.title, tile.artUrl, tile.thumbhash, { onTile(tile) }, size = tileSize, kind = kind)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun KeepWatchingCard(card: KeepWatching, big: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val description = card.episodeNumber?.let { stringResource(R.string.home_card_episode, card.title, it) }
-        ?: stringResource(R.string.home_card_film, card.title)
-    val shape = RoundedCornerShape(36.dp)
-    Box(
-        modifier = modifier
-            .fillMaxHeight()
-            .shadow(14.dp, shape, clip = false)
-            .clip(shape)
-            .border(5.dp, KidsColors.White, shape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = description },
-    ) {
-        KidsArt(card.artUrl, card.thumbhash, Modifier.fillMaxSize(), kind = if (card.isFilm) DefaultArtworkKind.Video else DefaultArtworkKind.Tv)
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(0.45f to Color.Transparent, 1f to KidsColors.Night.copy(alpha = 0.86f)),
-            ),
-        )
-        PlayDisc(if (big) 124.dp else 96.dp, Modifier.align(Alignment.Center))
-        Column(
-            modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 26.dp, vertical = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                card.episodeNumber?.let { NumberBadge(it, size = if (big) 52.dp else 44.dp) }
-                Text(
-                    card.title,
-                    style = if (big) KidsType.Heading else KidsType.Label,
-                    color = KidsColors.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (card.progress > 0.01f) KidsProgressBar(card.progress, Modifier.fillMaxWidth())
-        }
-    }
-}
-
-/** The yellow play button that sits on a card. */
-@Composable
-internal fun PlayDisc(size: Dp, modifier: Modifier = Modifier) {
-    Box(
-        modifier.size(size).shadow(12.dp, CircleShape, clip = false).clip(CircleShape).background(KidsColors.Yellow),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = KidsColors.OnYellow, modifier = Modifier.size(size * 0.66f))
     }
 }
 
@@ -430,15 +377,6 @@ internal fun KidsSection.label(): Int = when (this) {
     KidsSection.Stories -> R.string.section_stories
 }
 
-private fun KidsSection.icon(): ImageVector = when (this) {
-    KidsSection.Shows -> Icons.Rounded.Tv
-    KidsSection.Films -> Icons.Rounded.Movie
-    KidsSection.Songs -> Icons.Rounded.MusicNote
-    KidsSection.Stories -> Icons.AutoMirrored.Rounded.MenuBook
-}
+internal fun KidsPage.label(): Int = section?.label() ?: R.string.page_home
 
-internal fun KidsSection.artwork(): DefaultArtworkKind = when (this) {
-    KidsSection.Shows -> DefaultArtworkKind.Tv
-    KidsSection.Films -> DefaultArtworkKind.Video
-    KidsSection.Songs, KidsSection.Stories -> DefaultArtworkKind.Audiobook
-}
+private fun KidsPage.icon(): ImageVector = section?.icon() ?: Icons.Rounded.Home

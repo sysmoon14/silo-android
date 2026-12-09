@@ -4,22 +4,23 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 
-private val KidsColorScheme = darkColorScheme(
+private fun kidsColorScheme(palette: KidsPalette) = darkColorScheme(
     primary = KidsColors.Yellow,
-    onPrimary = KidsColors.OnYellow,
+    onPrimary = palette.ground,
     secondary = KidsColors.Blue,
     onSecondary = KidsColors.White,
     tertiary = KidsColors.Orange,
     error = KidsColors.Raspberry,
     onError = KidsColors.White,
-    background = KidsColors.Ground,
+    background = palette.ground,
     onBackground = KidsColors.White,
-    surface = KidsColors.Panel,
+    surface = palette.panel,
     onSurface = KidsColors.White,
-    surfaceVariant = KidsColors.PanelRaised,
-    onSurfaceVariant = KidsColors.Soft,
-    outline = KidsColors.Indigo,
+    surfaceVariant = palette.panelRaised,
+    onSurfaceVariant = palette.soft,
+    outline = palette.indigo,
 )
 
 private val KidsTypography = Typography(
@@ -34,5 +35,7 @@ private val KidsTypography = Typography(
 
 @Composable
 fun KidsTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = KidsColorScheme, typography = KidsTypography, content = content)
+    val palette = KidsColors.palette
+    val scheme = remember(palette) { kidsColorScheme(palette) }
+    MaterialTheme(colorScheme = scheme, typography = KidsTypography, content = content)
 }

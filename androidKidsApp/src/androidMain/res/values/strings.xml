@@ -100,7 +100,23 @@
     <string name="pin_cancel">Cancel</string>
     <string name="pin_progress">Entered %1$d of %2$d</string>
 
-    <!-- Home, until the real one lands -->
+    <!-- Home -->
+    <string name="page_home">Home</string>
+    <string name="row_keep_watching">Keep watching</string>
+    <string name="row_favourites">Favourites</string>
+    <string name="row_quick">Quick ones</string>
+    <string name="row_all">Everything A to Z</string>
+    <string name="row_next">Next</string>
+    <string name="row_empty">Nothing here yet.</string>
+    <string name="row_failed">This row won\'t open right now.</string>
+    <string name="film_needs_grown_up">Needs a grown-up</string>
+    <string name="search_open">Find something</string>
+    <string name="search_title">Find</string>
+    <string name="search_hint">Tap the letters to find a show, film, story or song.</string>
+    <string name="search_nothing">Nothing has that name. Try another letter.</string>
+    <string name="search_clear">Clear</string>
+    <string name="search_listen">Say it</string>
+    <string name="search_space">Space</string>
     <string name="home_saved_only">Showing what is saved on this tablet</string>
     <string name="home_card_episode">%1$s, episode %2$d</string>
     <string name="home_card_film">%1$s</string>
@@ -141,6 +157,8 @@
     <string name="times_up_night">Night night. See you tomorrow.</string>
     <string name="times_up_tomorrow">See you tomorrow.</string>
     <string name="times_up_grownups">Grown-ups</string>
+    <string name="too_long_title">That one is too long for today</string>
+    <string name="too_long_body">Pick a quick one instead.</string>
 
     <!-- Set-up, steps 3 to 5 -->
     <string name="setup_step_pin">Grown-ups PIN</string>
@@ -189,6 +207,8 @@
     <string name="grownups_today">Today</string>
     <string name="grownups_screen_time">Screen time</string>
     <string name="grownups_playback">Playback</string>
+    <string name="grownups_rows">Home rows</string>
+    <string name="grownups_look">Look</string>
     <string name="grownups_tablet">This tablet</string>
     <string name="grownups_back">Back to Silo Kids</string>
 
@@ -230,7 +250,11 @@
     <string name="time_star">One star is</string>
     <string name="time_films">Films</string>
     <string name="time_films_ask">Ask a grown-up</string>
-    <string name="time_films_any">Like any show</string>
+    <string name="time_films_free">Free to watch</string>
+    <string name="time_films_stars">Use stars</string>
+    <string name="time_films_note_ask">A film starts once you enter the PIN, and doesn\'t use stars. Films show a padlock.</string>
+    <string name="time_films_note_free">Films don\'t use stars and need no PIN, but they still stop at bedtime.</string>
+    <string name="time_films_note_stars">Films use stars like shows, and only start when the whole film fits in what\'s left today.</string>
     <string name="time_no_limit">No limit</string>
     <string name="time_bedtime">Bedtime</string>
     <string name="time_goodnight">Goodnight at</string>
@@ -241,6 +265,26 @@
     <string name="time_overrun_value">Up to %1$s</string>
     <string name="time_show_stars">Show the stars while watching</string>
     <string name="time_note">A short episode uses a sliver of a star. A long one uses more. An episode that would run over by more than this does not start.</string>
+
+    <!-- Grown-ups: Look -->
+    <string name="look_colour">Colour</string>
+    <string name="look_note">Changes the colour of everything your child sees. The grown-ups\' pages stay black.</string>
+    <string name="look_preview">How it looks</string>
+    <string name="colour_blue">Blue</string>
+    <string name="colour_pink">Pink</string>
+    <string name="colour_purple">Purple</string>
+    <string name="colour_green">Green</string>
+    <string name="colour_red">Red</string>
+    <string name="colour_sea">Sea</string>
+
+    <!-- Grown-ups: Home rows -->
+    <string name="rows_heading">Rows, top to bottom</string>
+    <string name="rows_note">Rows marked Silo come from this profile\'s Home and libraries on your Silo server. New ones are added at the bottom, switched on. Rows marked Silo Kids are made by this app. Everything A to Z always comes last on a section\'s page.</string>
+    <string name="rows_none">Open this page in Silo Kids once and its rows will appear here.</string>
+    <string name="rows_source_silo">Silo</string>
+    <string name="rows_source_kids">Silo Kids</string>
+    <string name="rows_up">Move %1$s up</string>
+    <string name="rows_down">Move %1$s down</string>
 
     <!-- Grown-ups: Playback -->
     <string name="playback_between">Between episodes</string>

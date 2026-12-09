@@ -29,7 +29,7 @@ data class KidsSettings(
     val weekendMinutes: Int = 60,
     /** How many minutes one star stands for. */
     val starMinutes: Int = 15,
-    val filmsNeedGrownUp: Boolean = true,
+    val films: FilmRule = FilmRule.Free,
     val bedtimeEnabled: Boolean = true,
     val goodnightAt: Int = 18 * 60 + 30,
     val goodMorningAt: Int = 7 * 60,
@@ -47,6 +47,8 @@ data class KidsSettings(
     val showStories: Boolean = true,
     val pinApp: Boolean = true,
     val onlyShowDownloads: Boolean = false,
+    /** The child's side of the app is drawn in this colour. */
+    val colour: KidsColour = KidsColour.Blue,
 ) {
     val hasPin: Boolean get() = pinHash != null && pinSalt != null
 
@@ -55,9 +57,30 @@ data class KidsSettings(
     }
 }
 
+/** How films are treated. */
+@Serializable
+enum class FilmRule {
+    /** A grown-up enters the PIN to start one; an approved film doesn't use stars. */
+    AskGrownUp,
+
+    /** No PIN and no stars, but it still stops at bedtime. */
+    Free,
+
+    /** Uses stars like a show, and only starts when the whole film fits in what is left. */
+    UseStars,
+}
+
+/** The colours the child's side can be drawn in. */
+@Serializable
+enum class KidsColour { Blue, Pink, Purple, Green, Red, Sea }
+
 /** Keeps [KidsSettings] on the tablet and tells screens when they change. */
 class KidsSettingsStore(private val prefs: SharedPreferences) {
-    private val json = Json { ignoreUnknownKeys = true }
+    // A value this version doesn't know falls back to its default rather than losing the PIN.
+    private val json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+    }
     private val state = MutableStateFlow(read())
 
     val settings: StateFlow<KidsSettings> = state.asStateFlow()

@@ -23,12 +23,12 @@ class BudgetMonitor(
         WatchBudget.status(settings.settings.value, ledger.refresh(), LocalDateTime.now(clock))
 
     /** Why something already playing must stop now, or null to carry on. */
-    fun refusalToContinue(): StopReason? =
-        WatchBudget.refusalToContinue(settings.settings.value, ledger.refresh(), LocalDateTime.now(clock))
+    fun refusalToContinue(useStars: Boolean = true): StopReason? =
+        WatchBudget.refusalToContinue(settings.settings.value, ledger.refresh(), LocalDateTime.now(clock), useStars)
 
     /** Why something [runtimeSeconds] long may not start now, or null to go ahead. */
-    fun refusalToStart(runtimeSeconds: Int?): StopReason? =
-        WatchBudget.refusalToStart(settings.settings.value, now(), runtimeSeconds)
+    fun refusalToStart(runtimeSeconds: Int?, useStars: Boolean = true): StopReason? =
+        WatchBudget.refusalToStart(settings.settings.value, now(), runtimeSeconds, useStars)
 
     val status: Flow<BudgetStatus> = combine(settings.settings, ledger.today, ticks()) { _, _, _ -> now() }
         .distinctUntilChanged()

@@ -22,6 +22,7 @@ import org.siloserver.silo.common.player.video.VideoPlaybackStartRequest
 import org.siloserver.silo.common.player.video.VideoPlayerUiState
 import org.siloserver.silo.kids.data.KidsCatalog
 import org.siloserver.silo.kids.data.KidsDownloads
+import org.siloserver.silo.kids.data.FilmRule
 import org.siloserver.silo.kids.data.KidsEpisode
 import org.siloserver.silo.kids.data.KidsSettingsStore
 import org.siloserver.silo.kids.data.SavedItem
@@ -43,6 +44,8 @@ enum class PlayerStage {
     WhatNext,
     /** Watching is over for today. */
     TimesUp,
+    /** Time is left today, but not enough for this one. */
+    TooLong,
     /** It can't be played right now. */
     Problem,
 }
@@ -94,6 +97,18 @@ class PlayerViewModel(
     private val firstContentId: String = checkNotNull(savedStateHandle[ARG_CONTENT])
     private val audioOnly: Boolean = savedStateHandle.get<String>(ARG_AUDIO) == "true"
 
+    /** How something being played is held to today's limits. */
+    private enum class Counting {
+        /** Uses stars, and stops when they run out or at bedtime. */
+        Stars,
+
+        /** A film a grown-up made free to watch: no stars, but it stops at bedtime. */
+        BedtimeOnly,
+
+        /** A song, or a film a grown-up just approved. */
+        Nothing,
+    }
+
     /** A grown-up entered the PIN for the first thing played here; the limits don't apply to it. */
     private val approvedContentId: String? = firstContentId.takeIf { savedStateHandle.get<String>(ARG_APPROVED) == "true" }
 
@@ -108,9 +123,11 @@ class PlayerViewModel(
         val durationSeconds: Double,
         val timeline: PlaybackTimeline?,
         val title: String,
+        val counting: Counting,
+    ) {
         /** Whether watching it uses up today's time. */
-        val counts: Boolean,
-    )
+        val counts: Boolean get() = counting == Counting.Stars
+    }
 
     private val _uiState = MutableStateFlow(
         PlayerUiState(audioOnly = audioOnly, locked = settings.settings.value.lockScreenWhileWatching && !audioOnly),
@@ -158,9 +175,9 @@ class PlayerViewModel(
         if (uncounted >= LEDGER_EVERY_SECONDS) flushLedger(current)
         if (ticks % CHECK_EVERY_SECONDS == 0) {
             savePosition(current, position, duration)
-            if (current.counts) {
+            if (current.counting != Counting.Nothing) {
                 flushLedger(current)
-                budget.refusalToContinue()?.let { reason -> stopFor(reason) }
+                budget.refusalToContinue(useStars = current.counts)?.let { reason -> stopFor(reason) }
             }
         }
     }
@@ -222,8 +239,8 @@ class PlayerViewModel(
             _uiState.update {
                 it.copy(stage = PlayerStage.Loading, mount = null, next = null, stopReason = null, offline = false)
             }
-            val counts = !audioOnly && contentId != approvedContentId
-            if (counts) {
+            val approved = contentId == approvedContentId
+            if (!audioOnly && !approved) {
                 budget.now().stop?.let { reason ->
                     timesUp(reason)
                     return@launch
@@ -232,18 +249,19 @@ class PlayerViewModel(
             writeScope = runCatching { finalWriter.captureScope() }.getOrNull()
             if (downloads.items.value.isEmpty()) runCatching { downloads.refresh() }
             val saved = downloads.saved(contentId)
-            if (saved != null) playSaved(saved, fromStart, counts) else playStream(contentId, fromStart, counts)
+            if (saved != null) playSaved(saved, fromStart, approved) else playStream(contentId, fromStart, approved)
         }
     }
 
     /** Plays the copy on the tablet: no server, so it works in the car. */
-    private suspend fun playSaved(saved: SavedItem, fromStart: Boolean, counts: Boolean) {
+    private suspend fun playSaved(saved: SavedItem, fromStart: Boolean, approved: Boolean) {
+        val counting = counting(approved, film = saved.seriesId == null)
         val uri = saved.uri ?: return fail(offline = false)
         val duration = saved.durationSeconds ?: 0.0
         val remembered = if (fromStart) 0.0 else runCatching { userItemState.localPosition(saved.contentId, saved.fileId) }.getOrNull() ?: 0.0
         // Nearly at the end means it was finished: start it again.
         val start = if (duration > 0 && remembered > duration * NEARLY_DONE) 0.0 else remembered
-        if (refusedToStart(counts, duration, start)) return
+        if (refusedToStart(counting, duration, start)) return
         begin(
             Now(
                 contentId = saved.contentId,
@@ -255,7 +273,7 @@ class PlayerViewModel(
                 durationSeconds = duration,
                 timeline = null,
                 title = saved.title,
-                counts = counts,
+                counting = counting,
             ),
             VideoPlayerMediaSpec(
                 contentId = saved.contentId,
@@ -272,7 +290,7 @@ class PlayerViewModel(
         )
     }
 
-    private suspend fun playStream(contentId: String, fromStart: Boolean, counts: Boolean) {
+    private suspend fun playStream(contentId: String, fromStart: Boolean, approved: Boolean) {
         val request = VideoPlaybackStartRequest(
             contentId = contentId,
             preferredFileId = null,
@@ -299,7 +317,8 @@ class PlayerViewModel(
                     }
                 }
                 val duration = result.durationSeconds ?: 0.0
-                if (refusedToStart(counts, duration, result.sourceStartPositionSeconds)) {
+                val counting = counting(approved, film = result.seriesId == null)
+                if (refusedToStart(counting, duration, result.sourceStartPositionSeconds)) {
                     withContext(NonCancellable) { sessionId?.let { lifecycle.stop(it) } }
                     return
                 }
@@ -315,7 +334,7 @@ class PlayerViewModel(
                         durationSeconds = duration,
                         timeline = plan?.timeline,
                         title = result.seriesTitle ?: result.title,
-                        counts = counts,
+                        counting = counting,
                     ),
                     VideoPlayerMediaSpec(
                         contentId = result.contentId,
@@ -340,12 +359,22 @@ class PlayerViewModel(
         }
     }
 
-    /** True, with the goodnight screen up, when what is left of it would overrun today's time. */
-    private fun refusedToStart(counts: Boolean, durationSeconds: Double, startSeconds: Double): Boolean {
-        if (!counts) return false
+    private fun counting(approved: Boolean, film: Boolean): Counting = when {
+        audioOnly || approved -> Counting.Nothing
+        film && settings.settings.value.films == FilmRule.Free -> Counting.BedtimeOnly
+        else -> Counting.Stars
+    }
+
+    /**
+     * True when what is left of it may not start. Once the day is over that
+     * is the goodnight screen; while there is still time, it is "too long for
+     * today", so the child can pick something shorter.
+     */
+    private fun refusedToStart(counting: Counting, durationSeconds: Double, startSeconds: Double): Boolean {
+        if (counting == Counting.Nothing) return false
         val remaining = (durationSeconds - startSeconds).takeIf { durationSeconds > 0 }?.toInt()?.coerceAtLeast(0)
-        val reason = budget.refusalToStart(remaining) ?: return false
-        timesUp(reason)
+        val reason = budget.refusalToStart(remaining, useStars = counting == Counting.Stars) ?: return false
+        if (budget.now().stop == null) tooLong() else timesUp(reason)
         return true
     }
 
@@ -373,8 +402,8 @@ class PlayerViewModel(
     }
 
     private suspend fun afterwards(finished: Now) {
-        if (finished.counts) {
-            budget.now().stop?.let { reason ->
+        if (finished.counting != Counting.Nothing) {
+            budget.now().stop?.takeIf { finished.counts || it != StopReason.OutOfTime }?.let { reason ->
                 timesUp(reason)
                 return
             }
@@ -428,6 +457,10 @@ class PlayerViewModel(
 
     private fun timesUp(reason: StopReason) {
         _uiState.update { it.copy(stage = PlayerStage.TimesUp, stopReason = reason, mount = null, locked = false) }
+    }
+
+    private fun tooLong() {
+        _uiState.update { it.copy(stage = PlayerStage.TooLong, mount = null, locked = false) }
     }
 
     private fun fail(offline: Boolean) {

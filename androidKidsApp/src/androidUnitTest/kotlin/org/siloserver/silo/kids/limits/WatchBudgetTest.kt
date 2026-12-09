@@ -134,4 +134,26 @@ class WatchBudgetTest {
         assertNull(WatchBudget.refusalToContinue(settings, usage(0), justAfter))
         assertEquals(StopReason.Bedtime, WatchBudget.refusalToContinue(settings, usage(0), wellAfter))
     }
+
+    @Test
+    fun aFreeFilmIgnoresStarsButNotBedtime() {
+        // No stars left, but a free film doesn't use them.
+        val spent = WatchBudget.status(settings, usage(watchedMinutes = 45), tuesday)
+        assertEquals(StopReason.OutOfTime, WatchBudget.refusalToStart(settings, spent, 80 * 60))
+        assertNull(WatchBudget.refusalToStart(settings, spent, 80 * 60, useStars = false))
+        assertNull(WatchBudget.refusalToContinue(settings, usage(watchedMinutes = 90), tuesday, useStars = false))
+
+        // An hour before goodnight, an 80-minute film would run well past it.
+        val evening = LocalDateTime.of(2026, 12, 8, 17, 30)
+        val status = WatchBudget.status(settings, usage(0), evening)
+        assertEquals(StopReason.Bedtime, WatchBudget.refusalToStart(settings, status, 80 * 60, useStars = false))
+        val wellAfter = LocalDateTime.of(2026, 12, 8, 18, 41)
+        assertEquals(StopReason.Bedtime, WatchBudget.refusalToContinue(settings, usage(0), wellAfter, useStars = false))
+    }
+
+    @Test
+    fun doneForTodayStopsEvenAFreeFilm() {
+        val status = WatchBudget.status(settings, usage(0, done = true), tuesday)
+        assertEquals(StopReason.DoneForToday, WatchBudget.refusalToStart(settings, status, 60, useStars = false))
+    }
 }
