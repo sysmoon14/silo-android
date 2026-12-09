@@ -2,6 +2,7 @@ package org.siloserver.silo.kids.data
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -20,10 +21,13 @@ import org.siloserver.silo.common.downloads.DownloadStorage
 import org.siloserver.silo.common.downloads.LegacyDownloadImporter
 import org.siloserver.silo.common.downloads.isEpisodeDownload
 import org.siloserver.silo.common.downloads.tileArtwork
+import org.siloserver.silo.common.settings.PlayerSettingsStore
 import org.siloserver.silo.model.download.DownloadMediaType
+import org.siloserver.silo.model.download.DownloadQuality
 import org.siloserver.silo.model.download.DownloadRecord
 import org.siloserver.silo.model.download.DownloadSidecar
 import org.siloserver.silo.model.download.DownloadStatus
+import org.siloserver.silo.model.download.labelFor
 import org.siloserver.silo.model.download.statusEnum
 import org.siloserver.silo.network.ApiResult
 import org.siloserver.silo.network.ServerRegistry
@@ -58,6 +62,12 @@ data class SavedItem(
     val durationSeconds: Double?,
 )
 
+/** A size new downloads can be: one of Silo's download presets, as the server names it. */
+data class DownloadSize(val quality: DownloadQuality, val label: String) {
+    /** Roughly what an hour of it takes, from the preset's bitrate; null for the original file. */
+    val bytesPerHour: Long? get() = quality.targetBitrateKbps?.let { it.toLong() * 1000 / 8 * 3600 }
+}
+
 /**
  * What is kept on the tablet for watching without Wi-Fi.
  *
@@ -73,6 +83,7 @@ class KidsDownloads(
     private val legacyImporter: LegacyDownloadImporter,
     private val serverRegistry: ServerRegistry,
     private val profileRepository: ProfileRepository,
+    private val settings: PlayerSettingsStore,
     private val scope: CoroutineScope,
 ) {
     private data class Where(val serverId: String, val accountId: String, val profileId: String)
@@ -167,6 +178,44 @@ class KidsDownloads(
             reload()
             publish(repository.records.value)
         }
+    }
+
+    /** The size new downloads ask for. The download engine reads the same setting. */
+    val size: Flow<DownloadQuality> = settings.defaultDownloadQualityFlow.map(DownloadQuality::fromWire)
+
+    /**
+     * The sizes this server will make: always the original file, and smaller
+     * copies when the server converts downloads for this account.
+     */
+    suspend fun sizes(): List<DownloadSize> {
+        runCatching { repository.refreshCapability() }
+        val capability = repository.capability.value
+        val offered = capability?.allowedQualities() ?: listOf(DownloadQuality.Original)
+        return offered.map { DownloadSize(it, capability.labelFor(it)) }
+    }
+
+    suspend fun setSize(quality: DownloadQuality) = settings.setDefaultDownloadQuality(quality.wire)
+
+    /** Starts a download that failed again from the beginning. */
+    suspend fun retry(item: SavedItem): Boolean {
+        remove(item)
+        val seriesId = item.seriesId
+        val result = if (item.section == KidsSection.Shows && seriesId != null) {
+            enqueuer.startEpisode(
+                seriesContentId = seriesId,
+                episodeContentId = item.contentId,
+                fileId = item.fileId,
+                seriesTitle = item.title,
+                seasonNumber = item.seasonNumber,
+                episodeNumber = item.episodeNumber,
+                episodeTitle = item.episodeTitle,
+                posterUrl = item.artUrl,
+                posterIsEpisodeStill = false,
+            )
+        } else {
+            enqueuer.start(item.contentId, item.fileId, item.title)
+        }
+        return settle(result)
     }
 
     /** How much room the tablet has left, in bytes. */

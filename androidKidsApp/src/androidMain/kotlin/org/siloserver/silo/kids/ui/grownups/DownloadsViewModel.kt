@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.siloserver.silo.kids.data.DownloadSize
 import org.siloserver.silo.kids.data.KidsCatalog
 import org.siloserver.silo.kids.data.KidsDownloads
 import org.siloserver.silo.kids.data.KidsEpisode
@@ -16,6 +17,7 @@ import org.siloserver.silo.kids.data.KidsShow
 import org.siloserver.silo.kids.data.KidsTile
 import org.siloserver.silo.kids.data.Loaded
 import org.siloserver.silo.kids.data.SavedItem
+import org.siloserver.silo.model.download.DownloadQuality
 import org.siloserver.silo.network.ApiResult
 import org.siloserver.silo.repository.CatalogRepository
 
@@ -35,7 +37,31 @@ data class DownloadsUiState(
     val freeBytes: Long = 0,
     /** The last save couldn't be started. */
     val couldNotSave: Boolean = false,
-)
+    /** What the grown-up typed to find a title. */
+    val query: String = "",
+    /** The sizes the server will make; just the original until it answers. */
+    val sizes: List<DownloadSize> = listOf(DownloadSize(DownloadQuality.Original, DownloadQuality.Original.label)),
+    /** The size new downloads ask for. */
+    val size: DownloadQuality = DownloadQuality.Original,
+) {
+    /** [library] cut down to the titles that match [query]; all of it when nothing is typed. */
+    val shown: Map<KidsSection, List<KidsTile>>
+        get() = matching(library, query)
+}
+
+/** The titles whose names contain every word of [query], ignoring case and accents. */
+internal fun matching(library: Map<KidsSection, List<KidsTile>>, query: String): Map<KidsSection, List<KidsTile>> {
+    val words = folded(query).split(' ').filter { it.isNotBlank() }
+    if (words.isEmpty()) return library
+    return library
+        .mapValues { (_, tiles) -> tiles.filter { tile -> folded(tile.title).let { title -> words.all { it in title } } } }
+        .filterValues { it.isNotEmpty() }
+}
+
+private fun folded(text: String): String =
+    java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFD)
+        .replace(Regex("\\p{M}+"), "")
+        .lowercase()
 
 /** Choosing what to keep on the tablet for a trip. */
 class DownloadsViewModel(
@@ -52,6 +78,13 @@ class DownloadsViewModel(
     init {
         viewModelScope.launch {
             downloads.items.collect { items -> _uiState.update { it.copy(saved = items) } }
+        }
+        viewModelScope.launch {
+            downloads.size.collect { size -> _uiState.update { it.copy(size = size) } }
+        }
+        viewModelScope.launch {
+            val sizes = runCatching { downloads.sizes() }.getOrNull()
+            if (!sizes.isNullOrEmpty()) _uiState.update { it.copy(sizes = sizes) }
         }
         viewModelScope.launch {
             runCatching { downloads.refresh() }
@@ -130,6 +163,16 @@ class DownloadsViewModel(
             val fileId = detail?.versions?.firstOrNull()?.fileId
             report(fileId != null && downloads.saveSingle(tile.id, fileId, tile.title))
         }
+    }
+
+    fun search(query: String) = _uiState.update { it.copy(query = query) }
+
+    fun setSize(quality: DownloadQuality) {
+        viewModelScope.launch { downloads.setSize(quality) }
+    }
+
+    fun retry(item: SavedItem) {
+        viewModelScope.launch { report(runCatching { downloads.retry(item) }.getOrDefault(false)) }
     }
 
     fun remove(item: SavedItem) {

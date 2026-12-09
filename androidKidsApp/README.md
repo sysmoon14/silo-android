@@ -101,8 +101,12 @@ the PIN:
   loudest volume, button sounds, spoken names, and which sections Home shows.
 - **This tablet**: pinning, downloads, "Only show downloads", the PIN, the
   child profile, and sign-out.
-- **Downloads**: save episodes, films, and stories to the tablet. Home switches
-  to the saved items by itself when the server can't be reached.
+- **Downloads**: save episodes, films, and stories to the tablet. A search box
+  narrows the list of titles. "Download size" offers the original file or, when
+  the server converts downloads for this account, its smaller presets, with
+  roughly how much an hour takes; it applies to new downloads. Each download
+  shows a progress bar, and one that failed has "Try again". Home switches to
+  the saved items by itself when the server can't be reached.
 
 ## Not checked on a tablet yet
 

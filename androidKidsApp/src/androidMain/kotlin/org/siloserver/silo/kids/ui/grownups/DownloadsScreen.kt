@@ -9,6 +9,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,30 +32,42 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.siloserver.silo.kids.R
+import org.siloserver.silo.kids.data.DownloadSize
 import org.siloserver.silo.kids.data.KidsEpisode
 import org.siloserver.silo.kids.data.KidsSection
 import org.siloserver.silo.kids.data.KidsTile
 import org.siloserver.silo.kids.data.SavedItem
 import org.siloserver.silo.kids.data.SavedState
 import org.siloserver.silo.kids.ui.home.label
+import org.siloserver.silo.model.download.DownloadQuality
 
 class DownloadsActions(
     val onBack: () -> Unit = {},
@@ -62,6 +77,9 @@ class DownloadsActions(
     val onSaveSeason: () -> Unit = {},
     val onSaveSingle: (KidsTile) -> Unit = {},
     val onRemove: (SavedItem) -> Unit = {},
+    val onRetry: (SavedItem) -> Unit = {},
+    val onSearch: (String) -> Unit = {},
+    val onSize: (DownloadQuality) -> Unit = {},
 )
 
 @Composable
@@ -88,6 +106,9 @@ fun DownloadsScreen(viewModel: DownloadsViewModel, onBack: () -> Unit) {
             onSaveSeason = viewModel::saveSeason,
             onSaveSingle = viewModel::saveSingle,
             onRemove = viewModel::remove,
+            onRetry = viewModel::retry,
+            onSearch = viewModel::search,
+            onSize = viewModel::setSize,
         ),
     )
 }
@@ -95,52 +116,133 @@ fun DownloadsScreen(viewModel: DownloadsViewModel, onBack: () -> Unit) {
 /** Two columns: what there is on the left, and the picked title's episodes on the right. */
 @Composable
 fun DownloadsContent(state: DownloadsUiState, actions: DownloadsActions) {
-    Row(Modifier.fillMaxSize().background(GrownUpsColors.Background).systemBarsPadding()) {
-        LazyColumn(
-            modifier = Modifier.width(340.dp).fillMaxHeight().padding(start = 24.dp, top = 20.dp, end = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            item {
-                Row(
-                    modifier = Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = actions.onBack).padding(end = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = null,
-                        tint = GrownUpsColors.Text,
-                        modifier = Modifier.padding(10.dp).size(24.dp),
-                    )
-                    Text(stringResource(R.string.tablet_downloads), style = GrownUpsType.Brand, color = GrownUpsColors.Text)
+    var choosingSize by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize().background(GrownUpsColors.Background)) {
+        Row(Modifier.fillMaxSize().systemBarsPadding()) {
+            LazyColumn(
+                modifier = Modifier.width(340.dp).fillMaxHeight().padding(start = 24.dp, top = 20.dp, end = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                item {
+                    Row(
+                        modifier = Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = actions.onBack).padding(end = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = null,
+                            tint = GrownUpsColors.Text,
+                            modifier = Modifier.padding(10.dp).size(24.dp),
+                        )
+                        Text(stringResource(R.string.tablet_downloads), style = GrownUpsType.Brand, color = GrownUpsColors.Text)
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    ListRow(stringResource(R.string.downloads_on_tablet), selected = state.picked == null) { actions.onPick(null) }
+                    if (state.library.isNotEmpty()) {
+                        Spacer(Modifier.height(14.dp))
+                        SearchField(state.query, actions.onSearch)
+                    }
                 }
-                Spacer(Modifier.height(16.dp))
-                ListRow(stringResource(R.string.downloads_on_tablet), selected = state.picked == null) { actions.onPick(null) }
+                val shown = state.shown
+                if (shown.isEmpty() && state.query.isNotBlank()) {
+                    item {
+                        Text(
+                            stringResource(R.string.downloads_search_none, state.query.trim()),
+                            style = GrownUpsType.Note,
+                            color = GrownUpsColors.Secondary,
+                            modifier = Modifier.padding(start = 16.dp, top = 18.dp),
+                        )
+                    }
+                }
+                shown.forEach { (section, tiles) ->
+                    item(key = "heading-${section.name}") {
+                        Text(
+                            stringResource(section.label()).uppercase(),
+                            style = GrownUpsType.Section,
+                            color = GrownUpsColors.Secondary,
+                            modifier = Modifier.padding(start = 16.dp, top = 22.dp, bottom = 6.dp),
+                        )
+                    }
+                    items(tiles, key = { "${section.name}-${it.id}" }) { tile ->
+                        ListRow(tile.title, selected = state.picked?.id == tile.id) { actions.onPick(tile) }
+                    }
+                }
+                item { Spacer(Modifier.height(24.dp)) }
             }
-            state.library.forEach { (section, tiles) ->
-                item(key = "heading-${section.name}") {
-                    Text(
-                        stringResource(section.label()).uppercase(),
-                        style = GrownUpsType.Section,
-                        color = GrownUpsColors.Secondary,
-                        modifier = Modifier.padding(start = 16.dp, top = 22.dp, bottom = 6.dp),
-                    )
-                }
-                items(tiles, key = { "${section.name}-${it.id}" }) { tile ->
-                    ListRow(tile.title, selected = state.picked?.id == tile.id) { actions.onPick(tile) }
+            Box(Modifier.weight(1f).fillMaxHeight().padding(start = 12.dp, end = 28.dp, top = 24.dp)) {
+                when {
+                    state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = GrownUpsColors.Secondary)
+                    state.picked == null -> OnTablet(state, actions, onChooseSize = { choosingSize = true })
+                    state.picked.section == KidsSection.Shows -> ShowPane(state, actions)
+                    else -> SinglePane(state.picked, state, actions)
                 }
             }
-            item { Spacer(Modifier.height(24.dp)) }
         }
-        Box(Modifier.weight(1f).fillMaxHeight().padding(start = 12.dp, end = 28.dp, top = 24.dp)) {
-            when {
-                state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = GrownUpsColors.Secondary)
-                state.picked == null -> OnTablet(state, actions)
-                state.picked.section == KidsSection.Shows -> ShowPane(state, actions)
-                else -> SinglePane(state.picked, state, actions)
-            }
+        if (choosingSize) {
+            ChoiceSheet(
+                title = stringResource(R.string.downloads_size),
+                choices = state.sizes.map { Choice(it.quality, sizeLabel(it)) },
+                selected = state.size,
+                onPick = { actions.onSize(it); choosingSize = false },
+                onDismiss = { choosingSize = false },
+            )
         }
     }
+}
+
+/** "Original file", or "5 Mbps · up to 1080p · about 2.3 GB an hour". */
+@Composable
+private fun sizeLabel(size: DownloadSize): String {
+    val perHour = size.bytesPerHour ?: return stringResource(R.string.downloads_size_original)
+    return stringResource(R.string.downloads_size_per_hour, size.label, Formatter.formatShortFileSize(LocalContext.current, perHour))
+}
+
+/** Narrows the list on the left as the grown-up types. */
+@Composable
+private fun SearchField(query: String, onChange: (String) -> Unit) {
+    val label = stringResource(R.string.downloads_search)
+    val focus = LocalFocusManager.current
+    BasicTextField(
+        value = query,
+        onValueChange = onChange,
+        singleLine = true,
+        textStyle = GrownUpsType.Row.copy(color = GrownUpsColors.Text),
+        cursorBrush = SolidColor(GrownUpsColors.Text),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
+        decorationBox = { inner ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(GrownUpsColors.Card)
+                    .padding(start = 14.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(Icons.Rounded.Search, contentDescription = null, tint = GrownUpsColors.Secondary, modifier = Modifier.size(20.dp))
+                Box(Modifier.weight(1f)) {
+                    if (query.isEmpty()) Text(label, style = GrownUpsType.Row, color = GrownUpsColors.Secondary, maxLines = 1)
+                    inner()
+                }
+                if (query.isNotEmpty()) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.downloads_search_clear),
+                        tint = GrownUpsColors.Secondary,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button) { onChange("") }
+                            .padding(10.dp)
+                            .size(20.dp),
+                    )
+                }
+            }
+        },
+    )
 }
 
 @Composable
@@ -162,7 +264,7 @@ private fun ListRow(text: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun OnTablet(state: DownloadsUiState, actions: DownloadsActions) {
+private fun OnTablet(state: DownloadsUiState, actions: DownloadsActions, onChooseSize: () -> Unit) {
     val context = LocalContext.current
     LazyColumn(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         item {
@@ -175,6 +277,24 @@ private fun OnTablet(state: DownloadsUiState, actions: DownloadsActions) {
                 Spacer(Modifier.height(6.dp))
                 Text(stringResource(R.string.downloads_offline), style = GrownUpsType.Note, color = GrownUpsColors.Secondary)
             }
+            if (state.couldNotSave) {
+                Spacer(Modifier.height(6.dp))
+                Text(stringResource(R.string.downloads_failed), style = GrownUpsType.Note, color = GrownUpsColors.Danger)
+            }
+        }
+        item {
+            val current = state.sizes.firstOrNull { it.quality == state.size }
+                ?: DownloadSize(state.size, state.size.label)
+            // One choice offers nothing to pick: the server sends only originals.
+            val choose = onChooseSize.takeIf { state.sizes.size > 1 }
+            SettingsGroup(rows = listOf({ ValueRow(stringResource(R.string.downloads_size), sizeLabel(current), choose) }))
+            Spacer(Modifier.height(6.dp))
+            Text(
+                stringResource(R.string.downloads_size_note),
+                style = GrownUpsType.Note,
+                color = GrownUpsColors.Secondary,
+                modifier = Modifier.padding(horizontal = 18.dp),
+            )
         }
         if (state.saved.isEmpty()) {
             item { Text(stringResource(R.string.downloads_none), style = GrownUpsType.Row, color = GrownUpsColors.Secondary) }
@@ -191,7 +311,7 @@ private fun OnTablet(state: DownloadsUiState, actions: DownloadsActions) {
                                 item.episodeNumber != null -> stringResource(R.string.today_entry_episode, item.episodeNumber.toString())
                                 else -> item.title
                             }
-                            SaveRow(name, item, onSave = null, onRemove = { actions.onRemove(item) })
+                            SaveRow(name, item, onSave = null, onRemove = { actions.onRemove(item) }, onRetry = { actions.onRetry(item) })
                         }
                     },
                 )
@@ -246,6 +366,7 @@ private fun ShowPane(state: DownloadsUiState, actions: DownloadsActions) {
                                 saved,
                                 onSave = { actions.onSaveEpisode(episode) }.takeIf { episode.fileId != null },
                                 onRemove = saved?.let { { actions.onRemove(it) } },
+                                onRetry = saved?.let { { actions.onRetry(it) } },
                             )
                         }
                     },
@@ -272,6 +393,7 @@ private fun SinglePane(tile: KidsTile, state: DownloadsUiState, actions: Downloa
                         saved,
                         onSave = { actions.onSaveSingle(tile) },
                         onRemove = saved?.let { { actions.onRemove(it) } },
+                        onRetry = saved?.let { { actions.onRetry(it) } },
                     )
                 },
             ),
@@ -281,7 +403,13 @@ private fun SinglePane(tile: KidsTile, state: DownloadsUiState, actions: Downloa
 
 /** One thing that can be kept on the tablet: its name, how the save is going, and the button for the next step. */
 @Composable
-private fun SaveRow(name: String, saved: SavedItem?, onSave: (() -> Unit)?, onRemove: (() -> Unit)?) {
+private fun SaveRow(
+    name: String,
+    saved: SavedItem?,
+    onSave: (() -> Unit)?,
+    onRemove: (() -> Unit)?,
+    onRetry: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 9.dp),
@@ -303,6 +431,19 @@ private fun SaveRow(name: String, saved: SavedItem?, onSave: (() -> Unit)?, onRe
                     color = if (saved?.state == SavedState.Failed) GrownUpsColors.Danger else GrownUpsColors.Secondary,
                 )
             }
+            if (saved?.state == SavedState.Saving) {
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { saved.progress },
+                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+                    color = GrownUpsColors.ToggleOn,
+                    trackColor = GrownUpsColors.Line,
+                    drawStopIndicator = {},
+                )
+            }
+        }
+        if (saved?.state == SavedState.Failed && onRetry != null) {
+            GrownUpsButton(stringResource(R.string.downloads_retry), onRetry, primary = true)
         }
         when {
             saved != null && onRemove != null -> GrownUpsButton(

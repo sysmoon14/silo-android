@@ -379,7 +379,15 @@
     <string name="downloads_remove">Remove</string>
     <string name="downloads_saved">Saved · %1$s</string>
     <string name="downloads_saving">Saving · %1$d%%</string>
-    <string name="downloads_failed_item">Didn\'t save. Remove it and try again.</string>
+    <string name="downloads_failed_item">Didn\'t save.</string>
+    <string name="downloads_retry">Try again</string>
+    <string name="downloads_search">Find a title</string>
+    <string name="downloads_search_clear">Clear the search</string>
+    <string name="downloads_search_none">Nothing called “%1$s”.</string>
+    <string name="downloads_size">Download size</string>
+    <string name="downloads_size_note">For new downloads. Silo makes a smaller copy first, so a smaller download takes longer to start.</string>
+    <string name="downloads_size_original">Original file</string>
+    <string name="downloads_size_per_hour">%1$s · about %2$s an hour</string>
     <string name="downloads_failed">That couldn\'t be saved. Check that downloads are allowed for this profile on your Silo server.</string>
     <string name="downloads_episode_named">%1$d · %2$s</string>
 </resources>

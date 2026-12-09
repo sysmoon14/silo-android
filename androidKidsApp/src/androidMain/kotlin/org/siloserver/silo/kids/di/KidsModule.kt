@@ -264,6 +264,7 @@ val kidsModule = module {
             legacyImporter = get(),
             serverRegistry = get(),
             profileRepository = get(),
+            settings = get(),
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
         )
     }

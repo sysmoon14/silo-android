@@ -32,6 +32,9 @@ import org.siloserver.silo.kids.data.KidsSection
 import org.siloserver.silo.kids.data.KidsSettings
 import org.siloserver.silo.kids.data.KidsShow
 import org.siloserver.silo.kids.data.KidsTile
+import org.siloserver.silo.model.download.DownloadQuality
+import org.siloserver.silo.kids.data.DownloadSize
+import androidx.compose.ui.test.performTextInput
 import org.siloserver.silo.kids.data.SavedItem
 import org.siloserver.silo.kids.data.SavedState
 import org.siloserver.silo.kids.data.WatchedEntry
@@ -476,6 +479,7 @@ class KidsScreensTest : ScreenTest() {
 
     @Test
     fun downloads_listsWhatIsSavedAndWhatCouldBe() {
+        var retried: String? = null
         show {
             DownloadsContent(
                 DownloadsUiState(
@@ -484,14 +488,43 @@ class KidsScreensTest : ScreenTest() {
                     saved = listOf(
                         saved("e1", 1, SavedState.Saved, 1f),
                         saved("e2", 2, SavedState.Saving, 0.4f),
+                        saved("e3", 3, SavedState.Failed, 0.1f),
                     ),
                     freeBytes = 12_000_000_000,
+                    sizes = listOf(
+                        DownloadSize(DownloadQuality.Original, "Original"),
+                        DownloadSize(DownloadQuality.Mbps5, "5 Mbps · up to 1080p"),
+                        DownloadSize(DownloadQuality.Mbps2, "2 Mbps · up to 720p"),
+                    ),
+                    size = DownloadQuality.Mbps2,
                 ),
-                DownloadsActions(),
+                DownloadsActions(onRetry = { retried = it.contentId }),
             )
         }
         composeRule.onNodeWithText("Saving · 40%").assertIsDisplayed()
+        composeRule.onNodeWithText("2 Mbps · up to 720p · about 900 MB an hour").assertIsDisplayed()
         save("13-downloads")
+        composeRule.onNodeWithText("Try again").performClick()
+        assertEquals("e3", retried)
+    }
+
+    @Test
+    fun downloads_findsATitleAsTheGrownUpTypes() {
+        var query by mutableStateOf("")
+        show {
+            DownloadsContent(
+                DownloadsUiState(
+                    loading = false,
+                    library = mapOf(KidsSection.Shows to SHOWS),
+                    query = query,
+                ),
+                DownloadsActions(onSearch = { query = it }),
+            )
+        }
+        composeRule.onNodeWithContentDescription("Find a title").performTextInput("duck")
+        composeRule.onNodeWithText("Sarah & Duck").assertIsDisplayed()
+        composeRule.onNodeWithText("Bluey").assertDoesNotExist()
+        save("13-downloads-search")
     }
 
     @Test
