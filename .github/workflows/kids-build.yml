@@ -137,14 +137,18 @@ jobs:
             :androidKidsApp:assembleDebug \
             --stacktrace
 
-      # The shrunk build is the one to keep on a tablet. Built on its own:
-      # R8 needs the memory the test run was using.
+      # The shrunk build is the one to keep on a tablet. Built in a fresh
+      # Gradle daemon with a 4 GB heap, as the store release does: R8 runs out
+      # of memory in the 2 GB daemon the test run leaves behind.
       - name: Build the release APK
         if: env.HAS_SIGNING_KEY == 'true'
         env:
           SILO_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.SILO_KIDS_KEYSTORE_PASSWORD }}
           SILO_RELEASE_KEY_ALIAS: ${{ secrets.SILO_KIDS_KEY_ALIAS }}
-        run: ./gradlew :androidKidsApp:assembleRelease --stacktrace
+        run: |
+          ./gradlew --stop
+          ./gradlew :androidKidsApp:assembleRelease --stacktrace \
+            -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8"
 
       - name: Upload the APK
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
