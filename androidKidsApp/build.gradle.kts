@@ -15,6 +15,9 @@ plugins {
 val kidsVersionName = providers
     .gradleProperty("siloVersionName")
     .orElse(providers.environmentVariable("SILO_VERSION_NAME"))
+    // androidKidsApp/VERSION holds the kids version; the release workflow
+    // publishes kids-v<VERSION> when no such release exists yet.
+    .orElse(providers.fileContents(layout.projectDirectory.file("VERSION")).asText.map { it.trim() })
     .orElse("0.0.0")
 
 val kidsBuildNumber = providers

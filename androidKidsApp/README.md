@@ -156,18 +156,23 @@ set, `assembleDebug` is signed with the same key, so a debug build can replace
 a release build without losing the tablet's set-up. Keep the keystore out of
 the repository.
 
-The `Silo Kids Build` workflow runs the tests and lint on each push to the
-`kids` branch and keeps the debug APK as a workflow artifact. When the
-repository has the secrets `SILO_KIDS_KEYSTORE_BASE64`,
-`SILO_KIDS_KEYSTORE_PASSWORD`, and `SILO_KIDS_KEY_ALIAS`, it signs with that
-key and keeps the release APK too.
+The version name lives in `androidKidsApp/VERSION`. To release, change it
+and push to `kids`. The `Silo Kids Build` workflow then publishes it: when no
+`kids-v<VERSION>` release exists, it tests, builds and signs the APK, checks
+the signer, and creates that release with the APK attached. It runs on each
+push to `kids`, by hand, and every hour; the hourly run does nothing unless a
+release is due. Pushes from some tools don't start workflows, so the hourly
+check is what catches those, and it only runs while the workflow is on the
+repository's default branch. Without the secrets `SILO_KIDS_KEYSTORE_BASE64`,
+`SILO_KIDS_KEYSTORE_PASSWORD`, and `SILO_KIDS_KEY_ALIAS`, it only builds the
+debug APK and keeps it as a workflow artifact.
 
 ### Updates
 
 The grown-ups Tablet page checks the GitHub releases of
 `sysmoon14/silo-android` each time it opens (at most every half hour), and
-offers a newer version with an Install button. To publish one, build a signed
-release as above and attach it to a GitHub release:
+offers a newer version with an Install button. Releases come from the workflow
+above. One published by hand needs:
 
 - tag `kids-vX.Y.Z`, not a draft or pre-release;
 - asset named `silo-kids-X.Y.Z-CODE.apk`, where `CODE` is the version code.

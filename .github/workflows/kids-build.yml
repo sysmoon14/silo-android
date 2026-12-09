@@ -1,35 +1,107 @@
 name: Silo Kids Build
 
-# Builds the kids tablet app on each push to the kids branch and keeps the APK
-# as a workflow artifact for sideloading. This is not a release: nothing is
-# published, and no store or GitHub release is created.
+# Builds the kids tablet app from the kids branch and publishes it as a GitHub
+# release for the app's update button.
+#
+# androidKidsApp/VERSION names the version. When no kids-v<VERSION> release
+# exists yet, the run builds a signed APK, checks its signer, and publishes it
+# as that release, named silo-kids-<VERSION>-<CODE>.apk (the name the updater
+# reads). Otherwise it only tests and builds, keeping the APK as an artifact.
+#
+# Runs on a push to kids, by hand, and every hour. The hourly run does nothing
+# unless a release is due, and it needs this workflow on the default branch:
+# pushes made from some tools do not start workflows, so the hourly check is
+# what publishes their releases.
 
 on:
   push:
     branches:
       - kids
+  schedule:
+    - cron: "17 * * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# One run at a time, none cancelled, so two runs never race to publish.
 concurrency:
-  group: kids-build-${{ github.ref }}
-  cancel-in-progress: true
+  group: kids-build
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # The tablets only take updates signed with this certificate.
+  SILO_KIDS_CERT_SHA256: 3ed929920de35707439ca9a4cf6d4446a226b4ae8aab6ced0c293d9887019664
 
 jobs:
+  plan:
+    name: Check for a release to publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      release: ${{ steps.plan.outputs.release }}
+      build: ${{ steps.plan.outputs.build }}
+    steps:
+      - name: Check out sources
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: kids
+          persist-credentials: false
+
+      - name: Compare the version with the releases
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version="$(tr -d '[:space:]' < androidKidsApp/VERSION)"
+          if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::androidKidsApp/VERSION must look like 1.2.3, not '${version}'."
+            exit 1
+          fi
+          if gh release view "kids-v${version}" > /dev/null 2>&1; then
+            release=false
+          else
+            release=true
+          fi
+          # The hourly run only builds when there is something to publish.
+          if [[ "${GITHUB_EVENT_NAME}" == "schedule" && "${release}" == "false" ]]; then
+            build=false
+          else
+            build=true
+          fi
+          echo "Version ${version}: release due ${release}, build ${build}."
+          {
+            echo "version=${version}"
+            echo "release=${release}"
+            echo "build=${build}"
+          } >> "$GITHUB_OUTPUT"
+
   build:
-    name: Test, lint, and build the kids APK
+    name: Test, lint, build, and publish the kids APK
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: write
     env:
       # Only whether a signing key exists; the key itself reaches one step.
       HAS_SIGNING_KEY: ${{ secrets.SILO_KIDS_KEYSTORE_BASE64 != '' }}
+      SILO_VERSION_NAME: ${{ needs.plan.outputs.version }}
+      RELEASE_DUE: ${{ needs.plan.outputs.release }}
 
     steps:
       - name: Check out sources
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: kids
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up JDK 21
@@ -41,13 +113,10 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@3f131e8634966bd73d06cc69884922b02e6faf92 # v6
 
-      # A tablet only takes an update signed with the key of the build it
-      # already has, and with a version code that is not lower. The code is the
-      # number of minutes since the start of 2026.
-      - name: Set the version
-        run: |
-          echo "SILO_VERSION_NAME=0.1.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
-          echo "SILO_VERSION_CODE=$(( ($(date +%s) - 1767225600) / 60 ))" >> "$GITHUB_ENV"
+      # A tablet only takes an update with a higher version code. The code is
+      # the number of minutes since the start of 2026.
+      - name: Set the version code
+        run: echo "SILO_VERSION_CODE=$(( ($(date +%s) - 1767225600) / 60 ))" >> "$GITHUB_ENV"
 
       - name: Use the signing key
         if: env.HAS_SIGNING_KEY == 'true'
@@ -84,6 +153,48 @@ jobs:
           path: androidKidsApp/build/outputs/apk/*/*.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Say why nothing was published
+        if: env.RELEASE_DUE == 'true' && env.HAS_SIGNING_KEY != 'true'
+        run: |
+          echo "::warning::kids-v${SILO_VERSION_NAME} is due, but the SILO_KIDS_KEYSTORE_BASE64, SILO_KIDS_KEYSTORE_PASSWORD and SILO_KIDS_KEY_ALIAS secrets are not set, so nothing was published."
+
+      - name: Publish the release
+        if: env.RELEASE_DUE == 'true' && env.HAS_SIGNING_KEY == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          apk=androidKidsApp/build/outputs/apk/release/androidKidsApp-release.apk
+          apksigner="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+          signer="$("$apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          if [[ "${signer}" != "${SILO_KIDS_CERT_SHA256}" ]]; then
+            echo "::error::The APK is signed with ${signer:-no certificate}, not the tablets' key ${SILO_KIDS_CERT_SHA256}. Check the signing secrets."
+            exit 1
+          fi
+
+          tag="kids-v${SILO_VERSION_NAME}"
+          name="silo-kids-${SILO_VERSION_NAME}-${SILO_VERSION_CODE}.apk"
+          cp "$apk" "$RUNNER_TEMP/$name"
+
+          previous="$(git tag --list 'kids-v*' --sort=-v:refname | head -1)"
+          {
+            echo "Silo Kids ${SILO_VERSION_NAME}, version code ${SILO_VERSION_CODE}."
+            echo
+            echo "Changes:"
+            if [[ -n "${previous}" ]]; then
+              git log --no-merges --format='- %s' "${previous}..HEAD" -- androidKidsApp
+            else
+              git log --no-merges --format='- %s' -20 -- androidKidsApp
+            fi
+          } > "$RUNNER_TEMP/notes.md"
+
+          # Not marked latest: the fork's latest release link stays as it was.
+          gh release create "$tag" "$RUNNER_TEMP/$name" \
+            --target "$(git rev-parse HEAD)" \
+            --title "Silo Kids ${SILO_VERSION_NAME}" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            --latest=false
 
       # The screen tests draw every screen; the pictures show what a build
       # looks like without installing it.
