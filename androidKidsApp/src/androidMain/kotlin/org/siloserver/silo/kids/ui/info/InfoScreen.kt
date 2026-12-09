@@ -1,17 +1,17 @@
 package org.siloserver.silo.kids.ui.info
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,20 +21,16 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Photo
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -42,7 +38,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,7 +45,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.pluralStringResource
@@ -80,11 +74,13 @@ import org.siloserver.silo.kids.data.KidsPicture
 import org.siloserver.silo.kids.data.KidsRowCache
 import org.siloserver.silo.kids.data.KidsSettings
 import org.siloserver.silo.kids.data.KidsSettingsStore
-import org.siloserver.silo.kids.data.KidsStills
 import org.siloserver.silo.kids.data.Loaded
+import org.siloserver.silo.kids.data.MoreLikeThis
+import org.siloserver.silo.kids.data.section
 import org.siloserver.silo.kids.limits.BudgetMonitor
 import org.siloserver.silo.kids.limits.BudgetStatus
 import org.siloserver.silo.kids.ui.browse.ItemRoutes
+import org.siloserver.silo.kids.ui.browse.ItemTile
 import org.siloserver.silo.kids.ui.browse.artwork
 import org.siloserver.silo.kids.ui.browse.aspect
 import org.siloserver.silo.kids.ui.browse.locks
@@ -95,6 +91,7 @@ import org.siloserver.silo.kids.ui.components.NumberBadge
 import org.siloserver.silo.kids.ui.components.RoundButton
 import org.siloserver.silo.kids.ui.components.StarRow
 import org.siloserver.silo.kids.ui.grownups.GrownUpsGate
+import org.siloserver.silo.kids.ui.home.shows
 import org.siloserver.silo.kids.ui.limits.TimesUpContent
 import org.siloserver.silo.kids.ui.theme.KidsColors
 import org.siloserver.silo.kids.ui.theme.KidsType
@@ -104,23 +101,15 @@ data class InfoUiState(
     val item: KidsItem,
     val loading: Boolean = true,
     val info: KidsInfo? = null,
-    /** Moments from inside a film or episode, arriving after the page. */
-    val stills: List<ImageBitmap> = emptyList(),
+    /** Films (or stories, or songs) to go to next, arriving after the page. */
+    val more: MoreLikeThis = MoreLikeThis(),
     val settings: KidsSettings = KidsSettings(),
     val status: BudgetStatus? = null,
-) {
-    /** The pictures to look through: the server's, else the one that was tapped. */
-    val pictures: List<KidsPicture>
-        get() = info?.pictures?.takeIf { it.isNotEmpty() } ?: listOfNotNull(
-            item.wideArtUrl?.let { KidsPicture(it, item.wideThumbhash, 16f / 9f) },
-            item.artUrl?.takeIf { it != item.wideArtUrl }?.let { KidsPicture(it, item.thumbhash, item.kind.aspect()) },
-        )
-}
+)
 
-/** A film, episode, story or song's own page: pictures to look at, then Play. */
+/** A film, episode, story or song's own page: what it is, then Play, then what else to watch. */
 class InfoViewModel(
     private val catalog: KidsCatalog,
-    private val stills: KidsStills,
     rowCache: KidsRowCache,
     private val settingsStore: KidsSettingsStore,
     budget: BudgetMonitor,
@@ -150,10 +139,10 @@ class InfoViewModel(
         viewModelScope.launch {
             val info = (catalog.info(contentId, kind, libraryId) as? Loaded.Ok)?.value
             _uiState.update { it.copy(loading = false, info = info) }
-            // Only downloads to be used: no more reading from the server than the page needs.
-            val target = info?.stillsFrom?.takeIf { !settingsStore.settings.value.onlyShowDownloads } ?: return@launch
-            val found = runCatching { stills.stills(target) }.getOrDefault(emptyList())
-            if (found.isNotEmpty()) _uiState.update { it.copy(stills = found) }
+            // An episode belongs to its show's page; and with only downloads in use, nothing more is read.
+            if (kind == ItemKind.Episode || settingsStore.settings.value.onlyShowDownloads) return@launch
+            val more = runCatching { catalog.moreLike(contentId, kind, libraryId) }.getOrDefault(MoreLikeThis())
+            _uiState.update { it.copy(more = more) }
         }
     }
 
@@ -177,6 +166,7 @@ fun InfoScreen(viewModel: InfoViewModel, routes: ItemRoutes, onBack: () -> Unit,
             onPlay = {
                 if (state.settings.locks(state.item)) gate = Gate.Film else routes.play(state.item, approved = false)
             },
+            onOpen = { item -> if (item.kind == ItemKind.Show) routes.onShow(item.id, item.libraryId) else routes.onInfo(item) },
             onGrownUps = { gate = Gate.GrownUps },
         )
         when (gate) {
@@ -205,21 +195,14 @@ fun InfoScreen(viewModel: InfoViewModel, routes: ItemRoutes, onBack: () -> Unit,
 
 private enum class Gate { Film, GrownUps }
 
-/** One picture in the strip and the viewer: the server's, or a still cut from the film. */
-private sealed interface Shown {
-    val aspect: Float
-
-    data class Art(val picture: KidsPicture) : Shown {
-        override val aspect: Float get() = picture.aspect
-    }
-
-    data class Still(val image: ImageBitmap) : Shown {
-        override val aspect: Float get() = image.width.toFloat() / image.height.coerceAtLeast(1)
-    }
-}
-
 @Composable
-fun InfoContent(state: InfoUiState, onBack: () -> Unit, onPlay: () -> Unit, onGrownUps: () -> Unit) {
+fun InfoContent(
+    state: InfoUiState,
+    onBack: () -> Unit,
+    onPlay: () -> Unit,
+    onGrownUps: () -> Unit,
+    onOpen: (KidsItem) -> Unit = {},
+) {
     val stop = state.status?.stop
     if (stop != null) {
         TimesUpContent(reason = stop, onGrownUps = onGrownUps, onHome = onBack)
@@ -229,10 +212,9 @@ fun InfoContent(state: InfoUiState, onBack: () -> Unit, onPlay: () -> Unit, onGr
     val item = state.item
     val info = state.info
     val title = info?.title?.takeIf { it.isNotBlank() } ?: item.title
-    val shown = remember(state.pictures, state.stills) {
-        state.pictures.map { Shown.Art(it) } + state.stills.map { Shown.Still(it) }
-    }
-    var viewing by remember { mutableStateOf<Int?>(null) }
+    // A film's backdrop is its picture; other things keep their cover beside the words.
+    val film = item.kind == ItemKind.Film
+    val more = state.more.items.filter { state.settings.shows(it.kind.section) }
 
     Box(Modifier.fillMaxSize().background(KidsColors.Ground)) {
         // The big picture behind everything, fading into the page where the words sit.
@@ -241,10 +223,10 @@ fun InfoContent(state: InfoUiState, onBack: () -> Unit, onPlay: () -> Unit, onGr
             KidsArt(backdrop.url, backdrop.thumbhash, Modifier.fillMaxSize(), kind = item.kind.artwork())
             Box(
                 Modifier.fillMaxSize().background(
-                    Brush.horizontalGradient(0f to KidsColors.Ground, 0.45f to KidsColors.Ground.copy(alpha = 0.82f), 1f to Color.Transparent),
+                    Brush.horizontalGradient(0f to KidsColors.Ground, 0.4f to KidsColors.Ground.copy(alpha = 0.82f), 0.68f to Color.Transparent),
                 ),
             )
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to KidsColors.Ground)))
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.4f to Color.Transparent, 0.72f to KidsColors.Ground)))
         }
 
         Column(Modifier.fillMaxSize().systemBarsPadding()) {
@@ -271,12 +253,12 @@ fun InfoContent(state: InfoUiState, onBack: () -> Unit, onPlay: () -> Unit, onGr
                 }
             }
             Row(
-                Modifier.weight(1f).fillMaxWidth().padding(start = 56.dp, end = 56.dp, top = 8.dp),
+                Modifier.weight(1f).fillMaxWidth().padding(start = if (film) 100.dp else 56.dp, end = 56.dp),
                 horizontalArrangement = Arrangement.spacedBy(40.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = if (film) Alignment.Top else Alignment.CenterVertically,
             ) {
-                Cover(state, Modifier.fillMaxSize(0.92f).weight(1f, fill = false))
-                Column(Modifier.widthIn(max = 620.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (!film) Cover(state, Modifier.fillMaxSize(0.92f).weight(1f, fill = false))
+                Column(Modifier.widthIn(max = 620.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Heading(title, info, item)
                     Facts(item.kind, info?.runtimeMinutes ?: item.runtimeMinutes)
                     info?.overview?.let {
@@ -292,21 +274,18 @@ fun InfoContent(state: InfoUiState, onBack: () -> Unit, onPlay: () -> Unit, onGr
                     )
                 }
             }
-            Pictures(
-                shown = shown,
-                loading = state.loading,
-                onOpen = { index ->
-                    feedback.tap()
-                    viewing = index
-                },
-            )
-        }
-
-        viewing?.let { start ->
-            PictureViewer(shown, start, onClose = {
-                feedback.tap()
-                viewing = null
-            })
+            if (more.isNotEmpty()) {
+                MoreRow(
+                    items = more,
+                    nextFilmId = state.more.nextFilmId,
+                    settings = state.settings,
+                    start = if (film) 100.dp else 56.dp,
+                    onOpen = { next ->
+                        feedback.tap()
+                        onOpen(next)
+                    },
+                )
+            }
         }
     }
 }
@@ -399,112 +378,50 @@ private fun PlayPill(kind: ItemKind, locked: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** A strip of every picture along the bottom; tap one to see it big. */
+/** "More like this": the same round tiles as Home; the film that comes next says so. */
 @Composable
-private fun Pictures(shown: List<Shown>, loading: Boolean, onOpen: (Int) -> Unit) {
-    val height = 132.dp
-    Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+private fun MoreRow(
+    items: List<KidsItem>,
+    nextFilmId: String?,
+    settings: KidsSettings,
+    start: Dp,
+    onOpen: (KidsItem) -> Unit,
+) {
+    val height = 150.dp
+    Column(Modifier.fillMaxWidth().padding(bottom = 28.dp)) {
         Row(
-            Modifier.padding(start = 56.dp, bottom = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            Modifier.padding(start = start, bottom = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Rounded.Photo, contentDescription = null, tint = KidsColors.Yellow, modifier = Modifier.size(28.dp))
-            Text(stringResource(R.string.info_pictures), style = KidsType.Heading, color = KidsColors.White)
-        }
-        Box(Modifier.fillMaxWidth().height(height)) {
-            if (shown.isEmpty() && loading) {
-                CircularProgressIndicator(Modifier.align(Alignment.CenterStart).padding(start = 56.dp).size(40.dp), color = KidsColors.Yellow, strokeWidth = 5.dp)
+            Box(Modifier.size(40.dp).clip(CircleShape).background(KidsColors.Panel), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Star, contentDescription = null, tint = KidsColors.Yellow, modifier = Modifier.size(24.dp))
             }
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 56.dp),
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
-            ) {
-                itemsIndexed(shown) { index, picture ->
-                    val description = stringResource(R.string.info_picture, index + 1)
-                    val shape = RoundedCornerShape(20.dp)
-                    PictureView(
-                        picture,
-                        ContentScale.Crop,
-                        Modifier
-                            .height(height)
-                            .width(height * picture.aspect.coerceIn(0.5f, 2.4f))
-                            .clip(shape)
-                            .border(4.dp, KidsColors.White, shape)
-                            .clickable(role = Role.Button, onClick = { onOpen(index) })
-                            .semantics { contentDescription = description },
-                    )
+            Text(stringResource(R.string.info_more), style = KidsType.Heading, color = KidsColors.White)
+        }
+        LazyRow(
+            contentPadding = PaddingValues(start = start, end = 56.dp, bottom = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(28.dp),
+        ) {
+            items(items, key = { it.id }) { item ->
+                Box {
+                    ItemTile(item, onClick = { onOpen(item) }, height = height, locked = settings.locks(item))
+                    if (item.id == nextFilmId) {
+                        Text(
+                            stringResource(R.string.info_next_film),
+                            style = KidsType.Small,
+                            color = KidsColors.OnYellow,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .offset(y = 14.dp)
+                                .shadow(6.dp, CircleShape)
+                                .clip(CircleShape)
+                                .background(KidsColors.Yellow)
+                                .padding(horizontal = 14.dp, vertical = 3.dp),
+                        )
+                    }
                 }
             }
         }
     }
-}
-
-@Composable
-private fun PictureView(picture: Shown, scale: ContentScale, modifier: Modifier) {
-    when (picture) {
-        is Shown.Art -> KidsArt(picture.picture.url, picture.picture.thumbhash, modifier, contentScale = scale)
-        is Shown.Still -> Image(picture.image, contentDescription = null, modifier = modifier.background(KidsColors.Panel), contentScale = scale)
-    }
-}
-
-/** One picture as big as the screen, whole; swipe or tap the arrows for the next. */
-@Composable
-private fun PictureViewer(shown: List<Shown>, start: Int, onClose: () -> Unit) {
-    val feedback = LocalKidsFeedback.current
-    val pager = rememberPagerState(initialPage = start.coerceIn(0, (shown.size - 1).coerceAtLeast(0))) { shown.size }
-    val scope = rememberCoroutineScope()
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(KidsColors.Night)
-            // Taps on the dark around a picture close it, and nothing underneath is reached.
-            .clickable(onClick = onClose, indication = null, interactionSource = null),
-    ) {
-        HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
-            Box(Modifier.fillMaxSize().padding(horizontal = 120.dp, vertical = 36.dp), contentAlignment = Alignment.Center) {
-                val picture = shown[page]
-                val shape = RoundedCornerShape(24.dp)
-                PictureView(
-                    picture,
-                    ContentScale.Fit,
-                    Modifier
-                        .aspectRatio(picture.aspect.coerceIn(0.4f, 3f), matchHeightConstraintsFirst = picture.aspect < 1.9f)
-                        .clip(shape),
-                )
-            }
-        }
-        RoundButton(
-            Icons.Rounded.Close,
-            stringResource(R.string.info_close),
-            onClick = onClose,
-            modifier = Modifier.align(Alignment.TopEnd).systemBarsPadding().padding(24.dp),
-            size = 72.dp,
-        )
-        if (pager.currentPage > 0) {
-            Arrow(Icons.AutoMirrored.Rounded.ArrowBack, R.string.info_previous, Modifier.align(Alignment.CenterStart)) {
-                feedback.tap()
-                scope.launch { pager.animateScrollToPage(pager.currentPage - 1) }
-            }
-        }
-        if (pager.currentPage < shown.size - 1) {
-            Arrow(Icons.AutoMirrored.Rounded.ArrowForward, R.string.info_next, Modifier.align(Alignment.CenterEnd)) {
-                feedback.tap()
-                scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Arrow(icon: ImageVector, description: Int, modifier: Modifier, size: Dp = 80.dp, onClick: () -> Unit) {
-    RoundButton(
-        icon,
-        stringResource(description),
-        onClick = onClick,
-        modifier = modifier.padding(horizontal = 20.dp),
-        size = size,
-        container = KidsColors.Yellow,
-        content = KidsColors.OnYellow,
-    )
 }

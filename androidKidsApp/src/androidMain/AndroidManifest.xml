@@ -10,6 +10,9 @@
     <!-- Saving episodes for a trip runs as a foreground download with a notification. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Grown-ups can update Silo Kids from its GitHub releases; Android
+         asks them to allow this once, and to confirm each install. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Search offers a microphone only when the tablet has an app that can listen. -->
     <queries>
@@ -70,6 +73,11 @@
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
         </service>
+
+        <!-- Hears back from Android's installer during an update. -->
+        <receiver
+            android:name=".device.KidsUpdateReceiver"
+            android:exported="false" />
 
         <!-- WorkManager's foreground service, typed for downloads. -->
         <service

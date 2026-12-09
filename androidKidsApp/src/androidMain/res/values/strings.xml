@@ -134,14 +134,18 @@
     <string name="show_play">Play</string>
     <string name="info_listen">Listen</string>
     <string name="info_play_locked">Play: a grown-up enters the PIN first</string>
-    <string name="info_pictures">Pictures</string>
-    <string name="info_picture">Picture %1$d</string>
-    <string name="info_close">Close</string>
-    <string name="info_previous">Previous picture</string>
-    <string name="info_next">Next picture</string>
+    <string name="info_more">More like this</string>
+    <string name="info_next_film">Next film</string>
     <string name="show_season">Season %1$d</string>
     <string name="show_episode">Episode %1$d</string>
     <string name="show_episode_watched">Episode %1$d, watched</string>
+    <string name="show_episode_named">Episode %1$d, %2$s</string>
+    <string name="show_episode_named_watched">Episode %1$d, %2$s, watched</string>
+    <!-- Under the Play button: the episode it starts, as "4 · The Lost Welly". -->
+    <string name="show_play_episode">%1$d · %2$s</string>
+    <string name="show_play_described">Play episode %1$d, %2$s</string>
+    <!-- Under an episode: how long it is, then how long is left when part watched, as "7 min · 4 left". -->
+    <string name="show_minutes_and_left">%1$s · %2$s</string>
     <string name="show_unreachable">Silo Kids can\'t reach your server, and none of this show is saved on the tablet.</string>
 
     <!-- Watching -->
@@ -231,6 +235,10 @@
     <plurals name="minutes_left_today">
         <item quantity="one">%d minute left today</item>
         <item quantity="other">%d minutes left today</item>
+    </plurals>
+    <plurals name="minutes_left_short">
+        <item quantity="one">%d left</item>
+        <item quantity="other">%d left</item>
     </plurals>
     <plurals name="minutes_short">
         <item quantity="one">%d min</item>
@@ -334,6 +342,27 @@
     <string name="tablet_sign_out">Sign out</string>
     <string name="tablet_sign_out_title">Sign this tablet out?</string>
     <string name="tablet_sign_out_body">You\'ll need your phone or password to sign back in. Your PIN and settings stay.</string>
+    <string name="update_heading">App updates</string>
+    <string name="update_version">Version</string>
+    <string name="update_check">Check for updates</string>
+    <string name="update_checking">Checking…</string>
+    <string name="update_install">Install version %1$s</string>
+    <string name="update_downloading">Downloading</string>
+    <string name="update_percent">%1$d%%</string>
+    <string name="update_allow">Allow Silo Kids to install updates</string>
+    <string name="update_installing">Installing</string>
+    <string name="update_try_again">Try again</string>
+    <string name="update_note_idle">Silo Kids looks for a new version each time you open these settings.</string>
+    <string name="update_note_test_build">This is a test build, so it doesn\'t update itself.</string>
+    <string name="update_note_newest">This is the newest version.</string>
+    <string name="update_note_ready">Version %1$s is ready. The tablet asks you to confirm, then Silo Kids restarts.</string>
+    <string name="update_note_downloading">Downloading version %1$s.</string>
+    <string name="update_note_permission">The tablet needs your OK, once, before Silo Kids can install its own updates. Switch on “Allow from this source”, then come back.</string>
+    <string name="update_note_blocked">A child\'s profile can\'t install updates. Open Silo Kids in a grown-up\'s profile on this tablet and update there: the child\'s copy updates too.</string>
+    <string name="update_note_installing">Confirm the update on screen. Silo Kids restarts when it\'s done.</string>
+    <string name="update_note_no_connection">Couldn\'t reach GitHub. Check the Wi-Fi and try again.</string>
+    <string name="update_note_not_trusted">The download didn\'t match this app\'s signing key, so it wasn\'t installed.</string>
+    <string name="update_note_install_failed">The tablet didn\'t finish the update. Try again, or install the file by hand.</string>
     <string name="tablet_grownups_note">What they can watch is set by this profile on your Silo server.</string>
 
     <!-- Grown-ups: downloads -->

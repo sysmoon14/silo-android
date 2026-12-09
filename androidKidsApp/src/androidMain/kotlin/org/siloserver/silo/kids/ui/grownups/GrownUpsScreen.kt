@@ -57,6 +57,8 @@ import org.siloserver.silo.kids.R
 import org.siloserver.silo.kids.data.FilmRule
 import org.siloserver.silo.kids.data.KidsPage
 import org.siloserver.silo.kids.data.KidsSettings
+import org.siloserver.silo.kids.device.UpdateProblem
+import org.siloserver.silo.kids.device.UpdateState
 import org.siloserver.silo.kids.limits.StopReason
 import org.siloserver.silo.kids.ui.components.KidsOverlay
 import org.siloserver.silo.kids.ui.components.LocalTabletControls
@@ -95,6 +97,9 @@ class GrownUpsActions(
     val onAndroidSettings: () -> Unit = {},
     val onRowVisible: (page: KidsPage, key: String, visible: Boolean) -> Unit = { _, _, _ -> },
     val onRowMove: (page: KidsPage, key: String, up: Boolean) -> Unit = { _, _, _ -> },
+    val onCheckUpdate: () -> Unit = {},
+    val onInstallUpdate: () -> Unit = {},
+    val onAllowInstalls: () -> Unit = {},
 )
 
 @Composable
@@ -116,7 +121,12 @@ fun GrownUpsScreen(
     // A grown-up may come back from Android's own settings with things changed.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
-        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) readTablet() }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                readTablet()
+                viewModel.onReturned()
+            }
+        }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
@@ -149,6 +159,13 @@ fun GrownUpsScreen(
             onAndroidSettings = controls::openAndroidSettings,
             onRowVisible = viewModel::setRowVisible,
             onRowMove = viewModel::moveRow,
+            onCheckUpdate = viewModel::checkForUpdate,
+            onInstallUpdate = {
+                // Android's install prompt can't show over a pinned app.
+                controls.unpin()
+                viewModel.installUpdate()
+            },
+            onAllowInstalls = { controls.openOutside(viewModel.updatePermission()) },
         ),
     )
 }
@@ -509,6 +526,7 @@ private fun PlaybackPage(settings: KidsSettings, onChange: ((KidsSettings) -> Ki
 @Composable
 private fun TabletPage(state: GrownUpsUiState, tablet: TabletState, actions: GrownUpsActions, open: OpenSheet) {
     val settings = state.settings
+    UpdatesGroup(state.appVersion, state.update, actions)
     val pinNote = when {
         settings.pinApp && !tablet.pinned -> stringResource(R.string.tablet_pin_not_pinned)
         else -> stringResource(R.string.tablet_pin_note)
@@ -553,6 +571,56 @@ private fun TabletPage(state: GrownUpsUiState, tablet: TabletState, actions: Gro
                 )
             },
         ),
+    )
+}
+
+/** This copy's version, whether a newer one is on GitHub, and the button that installs it. */
+@Composable
+private fun UpdatesGroup(version: String, update: UpdateState, actions: GrownUpsActions) {
+    val note = when (update) {
+        UpdateState.Idle, UpdateState.Checking -> stringResource(R.string.update_note_idle)
+        UpdateState.ReleaseBuildsOnly -> stringResource(R.string.update_note_test_build)
+        UpdateState.UpToDate -> stringResource(R.string.update_note_newest)
+        is UpdateState.Available -> stringResource(R.string.update_note_ready, update.release.versionName)
+        is UpdateState.Downloading -> stringResource(R.string.update_note_downloading, update.release.versionName)
+        is UpdateState.NeedsPermission -> stringResource(R.string.update_note_permission)
+        UpdateState.Blocked -> stringResource(R.string.update_note_blocked)
+        is UpdateState.Installing -> stringResource(R.string.update_note_installing)
+        is UpdateState.Failed -> when (update.problem) {
+            UpdateProblem.NoConnection -> stringResource(R.string.update_note_no_connection)
+            UpdateProblem.NotTrusted -> stringResource(R.string.update_note_not_trusted)
+            UpdateProblem.InstallFailed -> stringResource(R.string.update_note_install_failed)
+        }
+    }
+    SettingsGroup(
+        heading = stringResource(R.string.update_heading),
+        note = note,
+        rows = buildList<@Composable () -> Unit> {
+            add { ValueRow(stringResource(R.string.update_version), version, onClick = null) }
+            when (update) {
+                UpdateState.Idle, UpdateState.UpToDate ->
+                    add { ActionRow(stringResource(R.string.update_check), actions.onCheckUpdate) }
+                UpdateState.Checking ->
+                    add { ValueRow(stringResource(R.string.update_checking), "", onClick = null) }
+                is UpdateState.Available ->
+                    add { ActionRow(stringResource(R.string.update_install, update.release.versionName), actions.onInstallUpdate) }
+                is UpdateState.Downloading -> add {
+                    val percent = update.fraction?.let { stringResource(R.string.update_percent, (it * 100).toInt()) }.orEmpty()
+                    ValueRow(stringResource(R.string.update_downloading), percent, onClick = null)
+                }
+                is UpdateState.NeedsPermission ->
+                    add { ActionRow(stringResource(R.string.update_allow), actions.onAllowInstalls) }
+                is UpdateState.Installing ->
+                    add { ValueRow(stringResource(R.string.update_installing), "", onClick = null) }
+                is UpdateState.Failed -> add {
+                    ActionRow(
+                        stringResource(R.string.update_try_again),
+                        if (update.release == null) actions.onCheckUpdate else actions.onInstallUpdate,
+                    )
+                }
+                UpdateState.Blocked, UpdateState.ReleaseBuildsOnly -> Unit
+            }
+        },
     )
 }
 

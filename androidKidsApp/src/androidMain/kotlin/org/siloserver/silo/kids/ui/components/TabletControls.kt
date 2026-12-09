@@ -25,6 +25,12 @@ interface TabletControls {
 
     fun openAndroidSettings()
 
+    /** Unpins and opens [intent]: a pinned app can't show another app's screens, Android's installer included. */
+    fun openOutside(intent: android.content.Intent)
+
+    /** Unpins so Android's install prompt can show. Pinning returns when the child's side opens again. */
+    fun unpin()
+
     object None : TabletControls {
         override fun isPinned() = false
 
@@ -39,6 +45,10 @@ interface TabletControls {
         override fun stopBeingHomeScreen() = Unit
 
         override fun openAndroidSettings() = Unit
+
+        override fun openOutside(intent: android.content.Intent) = Unit
+
+        override fun unpin() = Unit
     }
 }
 

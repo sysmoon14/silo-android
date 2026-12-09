@@ -73,6 +73,13 @@ class MainActivity : ComponentActivity() {
             TabletLock.setPinned(this@MainActivity, false)
             TabletLock.openAndroidSettings(this@MainActivity)
         }
+
+        override fun openOutside(intent: android.content.Intent) {
+            TabletLock.setPinned(this@MainActivity, false)
+            runCatching { startActivity(intent) }
+        }
+
+        override fun unpin() = TabletLock.setPinned(this@MainActivity, false)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

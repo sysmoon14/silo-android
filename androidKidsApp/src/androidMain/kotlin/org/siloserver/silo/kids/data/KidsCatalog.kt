@@ -1,5 +1,7 @@
 package org.siloserver.silo.kids.data
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import org.siloserver.silo.model.catalog.BrowseItem
 import org.siloserver.silo.model.catalog.CatalogQueryGroup
 import org.siloserver.silo.model.catalog.CatalogQueryRule
@@ -13,6 +15,7 @@ import org.siloserver.silo.network.apiv2.CatalogContinuationV2
 import org.siloserver.silo.playback.nextEpisodeAfter
 import org.siloserver.silo.repository.CatalogRepository
 import org.siloserver.silo.repository.PersonalDataRepository
+import org.siloserver.silo.repository.RecommendationRepository
 import org.siloserver.silo.repository.SectionRepository
 
 /** The four kinds of thing Home can show. */
@@ -90,6 +93,19 @@ data class KidsShow(
     val libraryId: Int?,
     /** Season numbers in the order to show them; specials last. */
     val seasons: List<Int>,
+    /** The wide picture across the top of the show's page. */
+    val backdropUrl: String? = null,
+    val backdropThumbhash: String? = null,
+    /** The show's name drawn as a picture, when the server has one. */
+    val logoUrl: String? = null,
+    val overview: String? = null,
+)
+
+/** What a film's page suggests next: the rest of its series of films first, then ones like it. */
+data class MoreLikeThis(
+    val items: List<KidsItem> = emptyList(),
+    /** The film that follows this one in its series, when there is one. */
+    val nextFilmId: String? = null,
 )
 
 /** A read from the server: the value, or why there isn't one. */
@@ -112,6 +128,7 @@ class KidsCatalog(
     private val personal: PersonalDataRepository,
     private val catalog: CatalogRepository,
     private val sections: SectionRepository,
+    private val recommendations: RecommendationRepository,
 ) {
     /** The profile's libraries, grouped by the Home section they feed. */
     suspend fun libraries(): Loaded<Map<KidsSection, List<UserLibrary>>> =
@@ -240,6 +257,10 @@ class KidsCatalog(
                 thumbhash = if (detail.posterUrl != null) detail.posterThumbhash else detail.backdropThumbhash,
                 libraryId = libraryId,
                 seasons = seasons.filter { it.episodeCount > 0 || seasons.size == 1 }.map { it.seasonNumber },
+                backdropUrl = detail.backdropUrl,
+                backdropThumbhash = detail.backdropThumbhash,
+                logoUrl = detail.logoUrl?.takeIf { it.isNotBlank() },
+                overview = (detail.overview ?: detail.tagline)?.trim()?.takeIf { it.isNotEmpty() },
             ),
         )
     }
@@ -251,6 +272,38 @@ class KidsCatalog(
             is ApiResult.NetworkError -> Loaded.Offline
             is ApiResult.Error -> Loaded.Failed
         }
+
+    /**
+     * For a film's page: the other films in its box set (the next one first),
+     * then what the server calls similar. Either may be missing; nothing
+     * found is an empty row, never an error.
+     */
+    suspend fun moreLike(contentId: String, kind: ItemKind, libraryId: Int?): MoreLikeThis = coroutineScope {
+        val set = async { if (kind == ItemKind.Film) boxSet(contentId, libraryId) else emptyList() }
+        val alike = async { similar(contentId) }
+        val films = set.await()
+        val index = films.indexOfFirst { it.id == contentId }
+        val next = films.getOrNull(index + 1)?.takeIf { index >= 0 }
+        val items = (listOfNotNull(next) + films + alike.await())
+            .filter { it.id != contentId }
+            .distinctBy { it.id }
+            .take(MAX_MORE)
+        MoreLikeThis(items, next?.id)
+    }
+
+    private suspend fun boxSet(contentId: String, libraryId: Int?): List<KidsItem> {
+        val libraries = (personal.knownUserLibraries() as? ApiResult.Success)?.data ?: return emptyList()
+        if (libraries.none { it.boxSetsEnabled && (libraryId == null || it.id == libraryId) }) return emptyList()
+        val found = (catalog.getItemBoxSet(contentId, libraryId) as? ApiResult.Success)?.data ?: return emptyList()
+        return found.items.mapNotNull { it.toItem(libraryId = libraryId, librarySection = KidsSection.Films) }
+    }
+
+    private suspend fun similar(contentId: String): List<KidsItem> {
+        val owner = runCatching { recommendations.captureSimilarAuthority() }.getOrNull() ?: return emptyList()
+        var found = emptyList<BrowseItem>()
+        runCatching { recommendations.loadSimilarCards(contentId, owner, stillCurrent = { true }) { found = it } }
+        return found.mapNotNull { it.toItem(libraryId = null, librarySection = null) }
+    }
 
     suspend fun episodes(seriesId: String, seasonNumber: Int, libraryId: Int?): Loaded<List<KidsEpisode>> =
         when (val result = catalog.getEpisodes(seriesId, seasonNumber, libraryId)) {
@@ -421,6 +474,7 @@ class KidsCatalog(
         private const val MAX_TILES = 400
         private val PROGRESS_ROWS = listOf("continue", "in_progress", "next_up", "up_next")
         private const val SEARCH_LIMIT = 60
+        private const val MAX_MORE = 16
         private val PLAYABLE_VIDEO_TYPES = setOf("episode", "movie")
         private val FAVOURITE_TYPES = listOf(
             "series" to KidsSection.Shows,

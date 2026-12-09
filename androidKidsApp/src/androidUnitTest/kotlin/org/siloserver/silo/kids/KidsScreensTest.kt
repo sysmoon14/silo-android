@@ -43,6 +43,8 @@ import org.siloserver.silo.kids.ui.browse.SearchUiState
 import org.siloserver.silo.kids.ui.grownups.DownloadsActions
 import org.siloserver.silo.kids.ui.grownups.DownloadsContent
 import org.siloserver.silo.kids.ui.grownups.DownloadsUiState
+import org.siloserver.silo.kids.device.KidsRelease
+import org.siloserver.silo.kids.device.UpdateState
 import org.siloserver.silo.kids.ui.grownups.GrownUpsActions
 import org.siloserver.silo.kids.ui.grownups.GrownUpsContent
 import org.siloserver.silo.kids.ui.grownups.GrownUpsGate
@@ -56,6 +58,7 @@ import org.siloserver.silo.kids.ui.info.InfoContent
 import org.siloserver.silo.kids.ui.info.InfoUiState
 import org.siloserver.silo.kids.data.KidsInfo
 import org.siloserver.silo.kids.data.KidsPicture
+import org.siloserver.silo.kids.data.MoreLikeThis
 import org.siloserver.silo.kids.ui.limits.TimesUpContent
 import org.siloserver.silo.kids.ui.player.PlayerActions
 import org.siloserver.silo.kids.ui.player.PlayerContent
@@ -201,33 +204,23 @@ class KidsScreensTest : ScreenTest() {
     }
 
     @Test
-    fun info_showsAFilmsPicturesBeforeItPlays() {
+    fun info_showsAFilmThenMoreLikeIt() {
         var played = false
         show {
             InfoContent(
-                state = InfoUiState(item = FILMS[0], loading = false, info = FROZEN, status = status(watchedMinutes = 20)),
+                state = InfoUiState(
+                    item = FILMS[0], loading = false, info = FROZEN, status = status(watchedMinutes = 20),
+                    more = MoreLikeThis(items = FILMS.drop(1), nextFilmId = FILMS[1].id),
+                ),
                 onBack = {}, onPlay = { played = true }, onGrownUps = {},
             )
         }
         composeRule.onNodeWithText("Frozen").assertIsDisplayed()
-        composeRule.onNodeWithText("Pictures").assertIsDisplayed()
+        composeRule.onNodeWithText("More like this").assertIsDisplayed()
+        composeRule.onNodeWithText("Next film").assertIsDisplayed()
         save("16-info-film")
         composeRule.onNodeWithContentDescription("Play").performClick()
         assertEquals(true, played)
-    }
-
-    @Test
-    fun info_opensAPictureBigAndWhole() {
-        show {
-            InfoContent(
-                state = InfoUiState(item = FILMS[0], loading = false, info = FROZEN, status = status(watchedMinutes = 20)),
-                onBack = {}, onPlay = {}, onGrownUps = {},
-            )
-        }
-        composeRule.onNodeWithContentDescription("Picture 2").performClick()
-        composeRule.onNodeWithContentDescription("Close").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Next picture").assertIsDisplayed()
-        save("16-info-picture")
     }
 
     @Test
@@ -254,7 +247,6 @@ class KidsScreensTest : ScreenTest() {
                         id = "b1", kind = ItemKind.Story, title = "The Gruffalo", runtimeMinutes = 27,
                         overview = "A mouse takes a stroll through the deep dark wood.",
                         cover = KidsPicture("file:///none/cover.jpg", HASHES[2], 1f),
-                        pictures = listOf(KidsPicture("file:///none/cover.jpg", HASHES[2], 1f)),
                     ),
                     status = status(watchedMinutes = 20),
                 ),
@@ -311,9 +303,10 @@ class KidsScreensTest : ScreenTest() {
                 onBack = {}, onPlay = { played = it }, onSeason = {}, onRetry = {},
             )
         }
-        composeRule.onNodeWithContentDescription("Play").performClick()
+        composeRule.onNodeWithContentDescription("Play episode 3, Duck Rescue").performClick()
         assertEquals("e3", played)
-        composeRule.onNodeWithContentDescription("Episode 1, watched").assertIsDisplayed()
+        composeRule.onNodeWithText("Big Splash").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Episode 1, Big Splash, watched").assertIsDisplayed()
         save("7-show")
     }
 
@@ -411,6 +404,26 @@ class KidsScreensTest : ScreenTest() {
     }
 
     @Test
+    fun grownUps_offersANewVersion() {
+        var installed = false
+        show {
+            GrownUpsContent(
+                state = GROWN_UPS.copy(
+                    appVersion = "0.6.0",
+                    update = UpdateState.Available(KidsRelease("0.7.0", 493500, "https://example.test/a.apk", 33_000_000)),
+                ),
+                page = GrownUpsPage.Tablet, onPage = {},
+                tablet = TabletState(pinned = true, canBeHomeScreen = false, isHomeScreen = false),
+                actions = GrownUpsActions(onInstallUpdate = { installed = true }),
+            )
+        }
+        composeRule.onNodeWithText("0.6.0").assertIsDisplayed()
+        save("12-grown-ups-update")
+        composeRule.onNodeWithText("Install version 0.7.0").performClick()
+        assertEquals(true, installed)
+    }
+
+    @Test
     fun downloads_listsWhatIsSavedAndWhatCouldBe() {
         show {
             DownloadsContent(
@@ -501,10 +514,18 @@ class KidsScreensTest : ScreenTest() {
                 extraRow(KidsExtra.Stories, STORIES),
             ),
         )
-        val BLUEY = KidsShow("s1", "Bluey", null, null, libraryId = 3, seasons = listOf(1))
+        val BLUEY = KidsShow(
+            "s1", "Bluey", null, null, libraryId = 3, seasons = listOf(1, 2),
+            backdropUrl = "file:///none/bluey.jpg", backdropThumbhash = HASHES[3],
+            overview = "Bluey is a six-year-old dog who turns everyday family life into big games.",
+        )
+        private val NAMES = listOf(
+            "Big Splash", "Rainy Day Picnic", "Duck Rescue", "The Lost Welly", "Puddle Party",
+            "The Very Windy Hill and the Runaway Kite", "Rainbow Hunt", "Muddy Boots", "Bath Time",
+        )
         val EPISODES = (1..9).map { number ->
             KidsEpisode(
-                contentId = "e$number", seasonNumber = 1, episodeNumber = number, title = "Episode name $number",
+                contentId = "e$number", seasonNumber = 1, episodeNumber = number, title = NAMES[number - 1],
                 artUrl = null, thumbhash = null, runtimeMinutes = 7,
                 played = number < 3, progress = if (number == 3) 0.4f else 0f, fileId = number,
             )
@@ -514,13 +535,6 @@ class KidsScreensTest : ScreenTest() {
             overview = "Anna sets off on an adventure with Kristoff, his reindeer Sven and a snowman called Olaf to find her sister Elsa.",
             backdrop = KidsPicture("file:///none/backdrop.jpg", HASHES[0], 16f / 9f),
             cover = KidsPicture("file:///none/poster.jpg", HASHES[1], 2f / 3f),
-            pictures = listOf(
-                KidsPicture("file:///none/backdrop.jpg", HASHES[0], 16f / 9f),
-                KidsPicture("file:///none/poster.jpg", HASHES[1], 2f / 3f),
-                KidsPicture("file:///none/chapter1.jpg", HASHES[3], 16f / 9f),
-                KidsPicture("file:///none/chapter2.jpg", HASHES[4], 16f / 9f),
-                KidsPicture("file:///none/chapter3.jpg", HASHES[2], 16f / 9f),
-            ),
         )
         val NO_ACTIONS = PlayerActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {})
 

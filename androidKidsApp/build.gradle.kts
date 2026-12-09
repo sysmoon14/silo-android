@@ -27,6 +27,10 @@ val kidsBuildNumber = providers
     }
     .orElse("0")
 
+val kidsUpdateRepo = providers
+    .gradleProperty("siloKidsUpdateRepo")
+    .orElse("sysmoon14/silo-android")
+
 val kidsVersionCode = providers
     .gradleProperty("siloVersionCode")
     .orElse(providers.environmentVariable("SILO_VERSION_CODE"))
@@ -101,6 +105,9 @@ android {
         versionCode = kidsVersionCode.get()
         versionName = kidsVersionName.get()
         buildConfigField("String", "BUILD_NUMBER", "\"${kidsBuildNumber.get()}\"")
+        // Where the grown-ups page looks for new versions: GitHub releases
+        // tagged kids-vX.Y.Z with a silo-kids-X.Y.Z-CODE.apk attached.
+        buildConfigField("String", "UPDATE_REPO", "\"${kidsUpdateRepo.get()}\"")
     }
     buildFeatures {
         compose = true

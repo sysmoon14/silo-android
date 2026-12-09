@@ -23,6 +23,7 @@ import org.siloserver.silo.kids.ui.show.ShowViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.koin.android.ext.koin.androidContext
+import org.siloserver.silo.kids.device.KidsUpdater
 import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
 import org.siloserver.silo.common.network.AndroidDeviceMetadataProvider
@@ -41,7 +42,6 @@ import org.siloserver.silo.common.player.SubtitleManager
 import org.siloserver.silo.kids.BuildConfig
 import org.siloserver.silo.kids.data.KidsFavourites
 import org.siloserver.silo.kids.data.KidsRowCache
-import org.siloserver.silo.kids.data.KidsStills
 import org.siloserver.silo.kids.ui.info.InfoViewModel
 import org.siloserver.silo.kids.data.KidsRowsStore
 import org.siloserver.silo.kids.data.KidsSettingsStore
@@ -156,6 +156,14 @@ val kidsModule = module {
 
     single<AndroidServerSettingsCache> { AndroidServerSettingsCache(androidContext()) }
     single { SiloClientBuildIdentity(BuildConfig.BUILD_NUMBER, BuildConfig.RELEASE_CHANNEL) }
+    single {
+        KidsUpdater(
+            context = androidContext(),
+            repo = BuildConfig.UPDATE_REPO,
+            installedCode = BuildConfig.VERSION_CODE.toLong(),
+            releaseBuild = BuildConfig.RELEASE_CHANNEL != "dev",
+        )
+    }
     // Watch Party is not part of this app.
     single<WatchPartyExposure> {
         object : WatchPartyExposure {
@@ -227,7 +235,6 @@ val kidsModule = module {
     single { KidsRowsStore(androidContext().getSharedPreferences(KIDS_ROWS_PREFS, Context.MODE_PRIVATE)) }
     single { KidsFavourites(androidContext().getSharedPreferences(KIDS_OPENED_PREFS, Context.MODE_PRIVATE)) }
     single { KidsRowCache() }
-    single { KidsStills(manifests = get()) }
     single { KidsVoice(androidContext(), get()) }
     single<KidsFeedback> { get<KidsVoice>() }
     single { VolumeCap(androidContext(), get()) }
@@ -247,7 +254,7 @@ val kidsModule = module {
     viewModel { PickChildViewModel(profileRepository = get()) }
 
     // What Home and the show page read, and what is saved on the tablet.
-    single { KidsCatalog(personal = get(), catalog = get(), sections = get()) }
+    single { KidsCatalog(personal = get(), catalog = get(), sections = get(), recommendations = get()) }
     single {
         KidsDownloads(
             enqueuer = get(),
@@ -291,7 +298,7 @@ val kidsModule = module {
     }
     viewModel {
         InfoViewModel(
-            catalog = get(), stills = get(), rowCache = get(), settingsStore = get(), budget = get(),
+            catalog = get(), rowCache = get(), settingsStore = get(), budget = get(),
             savedStateHandle = get(),
         )
     }
@@ -342,6 +349,7 @@ val kidsModule = module {
             serverRegistry = get(),
             authRepository = get(),
             downloadCount = get<KidsDownloads>().savedCount,
+            updater = get(),
         )
     }
     viewModel { DownloadsViewModel(catalog = get(), catalogRepository = get(), downloads = get()) }

@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.siloserver.silo.kids.BuildConfig
 import org.siloserver.silo.kids.data.DayUsage
 import org.siloserver.silo.kids.data.KidsSettings
 import org.siloserver.silo.kids.data.KidsPage
@@ -18,6 +19,8 @@ import org.siloserver.silo.kids.data.RowLayout
 import org.siloserver.silo.kids.data.WatchLedger
 import org.siloserver.silo.kids.limits.BudgetMonitor
 import org.siloserver.silo.kids.limits.BudgetStatus
+import org.siloserver.silo.kids.device.KidsUpdater
+import org.siloserver.silo.kids.device.UpdateState
 import org.siloserver.silo.network.ServerRegistry
 import org.siloserver.silo.repository.AuthRepository
 import org.siloserver.silo.repository.ProfileRepository
@@ -35,6 +38,9 @@ data class GrownUpsUiState(
     val signingOut: Boolean = false,
     /** The tablet was signed out: go back to set-up. */
     val signedOut: Boolean = false,
+    /** This copy of Silo Kids, as "0.6.0". */
+    val appVersion: String = "",
+    val update: UpdateState = UpdateState.Idle,
 )
 
 private data class Account(
@@ -54,8 +60,10 @@ class GrownUpsViewModel(
     private val serverRegistry: ServerRegistry,
     private val authRepository: AuthRepository,
     downloadCount: StateFlow<Int>,
+    private val updater: KidsUpdater,
 ) : ViewModel() {
     private val account = MutableStateFlow(Account())
+    private val accountAndUpdate = combine(account, updater.state) { account, update -> account to update }
 
     private val counts = combine(downloadCount, rowsStore.layouts) { downloads, rows -> downloads to rows }
 
@@ -63,9 +71,9 @@ class GrownUpsViewModel(
         settingsStore.settings,
         ledger.today,
         budget.status,
-        account,
+        accountAndUpdate,
         counts,
-    ) { settings, usage, status, account, (downloads, rows) ->
+    ) { settings, usage, status, (account, update), (downloads, rows) ->
         GrownUpsUiState(
             settings = settings,
             usage = usage,
@@ -76,14 +84,24 @@ class GrownUpsViewModel(
             rows = rows,
             signingOut = account.signingOut,
             signedOut = account.signedOut,
+            appVersion = BuildConfig.VERSION_NAME,
+            update = update,
         )
     }.stateIn(
         viewModelScope,
         SharingStarted.Eagerly,
-        GrownUpsUiState(settingsStore.settings.value, ledger.refresh(), budget.now(), rows = rowsStore.layouts.value),
+        GrownUpsUiState(
+            settingsStore.settings.value,
+            ledger.refresh(),
+            budget.now(),
+            rows = rowsStore.layouts.value,
+            appVersion = BuildConfig.VERSION_NAME,
+            update = updater.state.value,
+        ),
     )
 
     init {
+        updater.checkIfStale()
         val entry = serverRegistry.activeEntry.value
         val server = entry?.userOverrideName ?: entry?.fetchedName ?: entry?.url.orEmpty()
         account.update { it.copy(serverName = server) }
@@ -108,6 +126,17 @@ class GrownUpsViewModel(
     fun moveRow(page: KidsPage, key: String, up: Boolean) = rowsStore.move(page, key, up)
 
     fun isPin(pin: String): Boolean = settingsStore.isPin(pin)
+
+    fun checkForUpdate() = updater.check()
+
+    /** Downloads and installs the version on offer; Android asks the grown-up to confirm. */
+    fun installUpdate() = updater.install()
+
+    /** Android's page where a grown-up lets Silo Kids install updates. */
+    fun updatePermission() = updater.permissionIntent()
+
+    /** Back from Android's settings: carry on if installs are now allowed. */
+    fun onReturned() = updater.onReturned()
 
     fun setPin(pin: String) = settingsStore.setPin(pin)
 

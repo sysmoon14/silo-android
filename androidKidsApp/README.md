@@ -39,17 +39,20 @@ The child's side:
   are round covers. A small badge says which kind each is. A Keep watching
   card plays straight away, and its episodes are wide pictures with their
   number.
-- **An item's own page** opens before a film, episode, story or song plays: its
-  backdrop, cover, title (the film's logo when the server has one), how long
-  it lasts, and a big Play button (Listen for a story). Along the bottom is a
-  strip of pictures: the server's artwork, chapter pictures, and for films
-  and episodes a dozen moments cut from the server's seek-bar previews. Tapping
-  one shows it whole, as big as the screen, to swipe through. When films need
-  a grown-up, the PIN is asked for at this page's Play button.
+- **An item's own page** opens before a film, story or song plays: its
+  backdrop, title (the film's logo when the server has one), how long it lasts,
+  and a big Play button (Listen for a story). A film has no cover, as its
+  backdrop is its picture; stories and songs keep theirs. Along the bottom,
+  "More like this" shows round tiles: the rest of a film's box set first, the
+  film after it marked "Next film", then what the server finds similar. When
+  films need a grown-up, the PIN is asked for at this page's Play button.
 - **Find** has big letter keys in A to Z order and shows results from the first
   letter. A microphone appears only when the tablet has an app that can listen.
-- **A show's page** lists episodes as numbered pictures. A tick marks a watched
-  episode and a yellow outline marks the next one.
+- **A show's page** has the show's backdrop and logo across the top, with a
+  line about it and a Play button that names the episode it starts. Below,
+  four to a line, each episode's picture is shown whole with its number, its
+  name and how long it is. A tick marks a watched episode; a yellow outline,
+  progress bar and minutes left mark the one to carry on with.
 - **The player** has three buttons (back ten seconds, pause, next episode), a
   row of stars for the time left, and a screen lock. When an episode ends,
   "What next?" offers the next episode, the same one again, or Home. Nothing
@@ -153,6 +156,27 @@ The `Silo Kids Build` workflow runs the tests and lint on each push to the
 repository has the secrets `SILO_KIDS_KEYSTORE_BASE64`,
 `SILO_KIDS_KEYSTORE_PASSWORD`, and `SILO_KIDS_KEY_ALIAS`, it signs with that
 key and keeps the release APK too.
+
+### Updates
+
+The grown-ups Tablet page checks the GitHub releases of
+`sysmoon14/silo-android` each time it opens (at most every half hour), and
+offers a newer version with an Install button. To publish one, build a signed
+release as above and attach it to a GitHub release:
+
+- tag `kids-vX.Y.Z`, not a draft or pre-release;
+- asset named `silo-kids-X.Y.Z-CODE.apk`, where `CODE` is the version code.
+
+Silo Kids downloads the APK, refuses it unless it is Silo Kids with a higher
+version code and the same signing key, and hands it to Android, which asks the
+grown-up to confirm. The first time, Android also asks for permission to
+install apps from Silo Kids. A pinned app can't show Android's prompts, so the
+app unpins first; it pins again when the child's side next opens.
+
+Amazon Kids child profiles can't install apps, so the button says to update
+from a grown-up's profile instead. The app is shared between profiles, so that
+updates the child's copy too. Debug builds don't update themselves. Build with
+`-PsiloKidsUpdateRepo=owner/repo` to look somewhere else.
 
 ## Conventions
 
