@@ -180,6 +180,17 @@ repository's default branch. Without the secrets `SILO_KIDS_KEYSTORE_BASE64`,
 `SILO_KIDS_KEYSTORE_PASSWORD`, and `SILO_KIDS_KEY_ALIAS`, it only builds the
 debug APK and keeps it as a workflow artifact.
 
+### After merging upstream
+
+Merge `Silo-Server/silo-android` main into `kids` to pick up shared changes.
+Upstream regenerates the phone and TV dependency lockfiles when it updates
+dependencies, but never `androidKidsApp/gradle.lockfile`, so the kids build
+then fails with "Did not resolve … which is part of the dependency lock
+state". Run the `Silo Kids Lockfile` workflow by hand on the branch: it runs
+`./gradlew resolveAndLockAll --write-locks` and commits the kids lockfile.
+Its commit doesn't start other workflows, so run `Silo Kids Build` by hand
+afterwards.
+
 ### Updates
 
 The grown-ups Tablet page checks the GitHub releases of
