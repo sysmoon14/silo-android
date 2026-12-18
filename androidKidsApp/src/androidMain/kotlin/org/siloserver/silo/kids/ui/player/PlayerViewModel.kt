@@ -160,7 +160,7 @@ class PlayerViewModel(
         }
         viewModelScope.launch {
             // An administrator stopped the session from the server.
-            lifecycle.sessionEndedEvents.collect { ended -> if (ended == now?.sessionId) fail(offline = false) }
+            lifecycle.sessionEndedEvents.collect { ended -> if (ended.sessionId == now?.sessionId) fail(offline = false) }
         }
         play(firstContentId, fromStart = savedStateHandle.get<String>(ARG_FROM_START) == "true")
     }
