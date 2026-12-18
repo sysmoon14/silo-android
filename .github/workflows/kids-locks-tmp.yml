@@ -1,0 +1,65 @@
+name: Kids lockfile (temporary)
+
+# One-off: regenerates androidKidsApp/gradle.lockfile after the upstream
+# merge, then runs the kids tests, lint and debug build. Lives only on the
+# throwaway kids-locks-tmp branch.
+
+on:
+  push:
+    branches:
+      - kids-locks-tmp
+
+permissions:
+  contents: read
+
+jobs:
+  locks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@3f131e8634966bd73d06cc69884922b02e6faf92 # v6
+      - name: Write locks
+        run: ./gradlew resolveAndLockAll --write-locks --stacktrace
+      - name: Show what changed
+        run: git status --short && git diff --stat
+      - name: Print the kids lockfile
+        run: |
+          echo "LOCKFILE-BEGIN"
+          gzip -9 -c androidKidsApp/gradle.lockfile | base64 -w 76
+          echo "LOCKFILE-END"
+          sha256sum androidKidsApp/gradle.lockfile
+      - name: Kids tests, lint and debug build, recording any missing checksums
+        run: |
+          ./gradlew --stop
+          ./gradlew :androidKidsApp:testDebugUnitTest :androidKidsApp:lintDebug :androidKidsApp:assembleDebug \
+            --write-verification-metadata sha256 --continue --stacktrace \
+            -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8"
+      - name: Show what changed after the build
+        if: always()
+        run: git status --short && git diff --stat
+      - name: Collect changed files
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          git diff > "$RUNNER_TEMP/out/changes.diff"
+          cp androidKidsApp/gradle.lockfile "$RUNNER_TEMP/out/" || true
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        if: always()
+        with:
+          name: kids-locks
+          path: ${{ runner.temp }}/out
+          retention-days: 3
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        if: failure()
+        with:
+          name: kids-reports
+          path: androidKidsApp/build/reports/**
+          if-no-files-found: ignore
+          retention-days: 3
