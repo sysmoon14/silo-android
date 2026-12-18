@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets
 import org.siloserver.silo.common.player.video.VideoPlayerRouteArgs
 import org.siloserver.silo.model.catalog.BrowseItem
 import org.siloserver.silo.model.section.LibraryCollection
+import org.siloserver.silo.model.section.SectionCollectionCard
 import org.siloserver.silo.model.section.SectionItem
 
 /**
@@ -134,12 +135,18 @@ sealed class Route(val route: String) {
     }
     data object Settings : Route("settings")
 
-    // Settings sub-pages, pushed from the overview as on the Apple apps. They
-    // share the overview's SettingsViewModel through its back-stack entry.
+    // Settings sub-pages, pushed from the overview on Phone (Tablet renders them
+    // inside its 2-pane split layout). They share the overview's SettingsViewModel.
+    data object SettingsGeneral : Route("settings/general")
     data object SettingsInterface : Route("settings/interface")
     data object SettingsPlayback : Route("settings/playback")
+    data object SettingsPlaybackAdvanced : Route("settings/playback/advanced")
     data object SettingsSubtitles : Route("settings/subtitles")
     data object SettingsDownloads : Route("settings/downloads")
+    data object SettingsAccountServer : Route("settings/account_server")
+    data object SettingsExternalSignIn : Route("settings/account_server/external_sign_in")
+    data object SettingsSupportAbout : Route("settings/support_about")
+    data object SettingsAcknowledgements : Route("settings/support_about/acknowledgements")
     data object SettingsNotifications : Route("settings/notifications")
     data object SettingsProfileSelection : Route("settings/profile_selection")
     data object Diagnostics : Route("settings/diagnostics")
@@ -423,6 +430,29 @@ fun libraryCollectionDetailRoute(
 ).route
 
 /**
+ * Opens a card of a row of collections. A personal collection opens as the
+ * Collections screen opens it; a server collection opens in [libraryId] (the
+ * card's library unless a library page passes its own) with [mediaScope].
+ * Null when a server collection has no library to open in.
+ */
+fun sectionCollectionCardRoute(
+    card: SectionCollectionCard,
+    libraryId: Int? = card.libraryIdInt,
+    mediaScope: String? = null,
+): String? = if (card.isUserCollection) {
+    Route.CollectionDetail(card.id).route
+} else {
+    libraryId?.let {
+        Route.CollectionDetail(
+            collectionId = card.id,
+            libraryId = it,
+            source = "library_collection",
+            mediaScope = mediaScope,
+        ).route
+    }
+}
+
+/**
  * Continue Watching episodes belong to the unified series detail surface.
  * Preserve the episode as route state so opening (for example) S3E1 loads the
  * parent series, selects Season 3, and focuses that exact episode in its rail.
@@ -445,16 +475,17 @@ internal fun sectionBrowseDetailRoute(item: BrowseItem, libraryId: Int?): String
     }
 }
 
-internal fun continueWatchingDetailRoute(item: SectionItem): String {
+internal fun continueWatchingDetailRoute(item: SectionItem, libraryId: Int? = null): String {
     val seriesId = item.seriesId?.takeIf { it.isNotBlank() }
     return if (item.type.equals("episode", ignoreCase = true) && seriesId != null) {
         Route.ItemDetail(
             contentId = seriesId,
             seasonNumber = item.seasonNumber,
             episodeContentId = item.contentId,
+            libraryId = libraryId,
         ).route
     } else {
-        Route.ItemDetail(item.contentId).route
+        Route.ItemDetail(item.contentId, libraryId = libraryId).route
     }
 }
 

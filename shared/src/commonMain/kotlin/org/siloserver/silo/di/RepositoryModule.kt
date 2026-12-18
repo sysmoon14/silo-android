@@ -1,5 +1,6 @@
 package org.siloserver.silo.di
 
+import org.siloserver.silo.watchtogether.WatchPartyAvailabilityRepository
 import org.siloserver.silo.domain.MediaActionsCoordinator
 import org.siloserver.silo.model.feature.RequestsFeatureStore
 import org.siloserver.silo.model.profile.ActiveProfileStore
@@ -107,7 +108,7 @@ val repositoryModule = module {
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
         )
     }
-    single { org.siloserver.silo.repository.ForegroundAccessCheck(get(), get()) }
+    single { org.siloserver.silo.repository.ForegroundAccessCheck(get(), get(), get(), get()) }
     single { CollectionRepository(get()) }
     single {
         SectionRepository(
@@ -118,6 +119,8 @@ val repositoryModule = module {
         )
     }
     single { RecommendationRepository(get(), get()) }
+    single { org.siloserver.silo.repository.HomeLayoutChanges(get()) }
+    single { org.siloserver.silo.repository.ProfileHomeLayoutRepository(get(), get(), legacy = getOrNull(), sections = get()) }
     single {
         RequestsRepository(
             api = get(),
@@ -128,10 +131,18 @@ val repositoryModule = module {
             ),
         )
     }
-    single { RequestsFeatureStore(get()) }
+    single {
+        RequestsFeatureStore(
+            repository = get(),
+            // Main, like the repository it listens to and the shells that probe it.
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+        )
+    }
     single { ActiveProfileStore(get()) }
+    single { org.siloserver.silo.repository.NotInterestedActions(get(), get(), get(), get<PersonalDataRepository>().memberships) }
     single { org.siloserver.silo.repository.MetadataAiRepository(get()) }
     single { org.siloserver.silo.model.feature.MetadataAiFeatureStore(get()) }
+    single { org.siloserver.silo.model.feature.RatingSourcesStore(get()) }
     single { org.siloserver.silo.model.feature.ShuffleFeatureStore(get()) }
     single { org.siloserver.silo.repository.HomeRealtimeCoordinator(get(), get(), getOrNull()) }
     single { SettingsRepository(get()) }
@@ -176,6 +187,7 @@ val repositoryModule = module {
         val tokenManager: TokenManager = get()
         WatchTogetherRepository(
             api = get(),
+            supportsPartyUpgrades = { get<WatchPartyAvailabilityRepository>().features?.partyUpgrades == true },
             authScopeProvider = { tokenManager.snapshotCurrentScope() },
             realtimeFactory = {
                 org.siloserver.silo.network.DefaultWatchTogetherRealtimeClient(

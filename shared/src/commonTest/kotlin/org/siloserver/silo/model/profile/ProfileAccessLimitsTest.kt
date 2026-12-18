@@ -4,6 +4,9 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.siloserver.silo.common.i18n.SharedString
+import org.siloserver.silo.common.i18n.UiText
+import org.siloserver.silo.network.ApiResult
 import org.siloserver.silo.network.api.toProfileUpdate
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -99,5 +102,38 @@ class ProfileAccessLimitsTest {
         assertTrue(stored.withLibrary(1, false).needsLibrary(stored, assignable = setOf(1)))
         // Left as stored, the same allowlist isn't sent, so it isn't checked.
         assertFalse(stored.copy(allowedLibraryIds = setOf(99)).needsLibrary(stored.copy(allowedLibraryIds = setOf(99)), setOf(1)))
+    }
+
+    @Test fun aFailedLibraryLoadShowsTheServersReasonWithoutTrailingWhitespace() {
+        val failed = AssignableLibraries.from(ApiResult.Error(503, "unavailable", "Service unavailable.\n"))
+        assertEquals(
+            UiText.Key(SharedString.ProfileLibrariesFailedReason, listOf(UiText.Raw("Service unavailable."))),
+            (failed as AssignableLibraries.Failed).text,
+        )
+        assertEquals(UiText.Key(SharedString.ProfileLibrariesFailed), AssignableLibraries.from(ApiResult.Error(500, "internal", " ")).let { (it as AssignableLibraries.Failed).text })
+    }
+
+    @Test fun childTurnsRequestsOffLikeTheWebKidsPresetUnlessSetByHand() {
+        assertFalse(ProfileAccessLimits().withChild(true).requestsAllowed)
+        assertTrue(ProfileAccessLimits().withRequestsAllowed(true).withChild(true).requestsAllowed)
+        assertFalse(ProfileAccessLimits().withRequestsAllowed(false).withChild(true).requestsAllowed)
+        // Off: requests come back on, as the rating and libraries clear.
+        assertTrue(ProfileAccessLimits().withChild(true).withChild(false).requestsAllowed)
+        assertTrue(ProfileAccessLimits().withRequestsAllowed(false).withChild(true).withChild(false).requestsAllowed)
+    }
+
+    @Test fun requestsAllowedGoesOnlyToServersThatTakeIt() {
+        val child = ProfileAccessLimits().withChild(true)
+        assertNull(CreateProfileRequest("Kid").withAccessLimits(child).requestsAllowed)
+        assertEquals(false, CreateProfileRequest("Kid").withAccessLimits(child, requestsAllowedSupported = true).requestsAllowed)
+
+        val loaded = ProfileAccessLimits(requestsAllowed = true)
+        val blocked = loaded.withRequestsAllowed(false)
+        assertFalse(patch(blocked, loaded).containsKey("requests_allowed"))
+        fun supportedPatch(limits: ProfileAccessLimits) = UpdateProfileRequest(name = "Kid")
+            .withAccessLimits(limits, loaded, requestsAllowedSupported = true).toProfileUpdate().toJsonObject()
+        assertEquals(JsonPrimitive(false), supportedPatch(blocked)["requests_allowed"])
+        // Unchanged: left out, so a stale form can't undo a block made elsewhere since it opened.
+        assertFalse(supportedPatch(loaded).containsKey("requests_allowed"))
     }
 }

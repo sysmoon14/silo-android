@@ -2,18 +2,16 @@
 
 ## Problem
 
-Closes #NNN
-<!-- One "Closes #NNN" line per issue this change fully resolves, so GitHub closes it
-when the PR merges into main. Use "Closes Silo-Server/<repo>#NNN" for an issue in
-another repository. Delete the line when the PR only partly addresses an issue. -->
-Related issue: #NNN
-<!-- An epic, sub-issue, or partly addressed issue this work serves and that should
-stay open, or "N/A". An open issue is not required — the Problem section below must
-stand on its own. -->
-Validation tasks: #NNN C1
-<!-- Until 1.0 ships: v1.0 board tasks and cases this change unblocks or changes,
-e.g. "unblocks #1144 C3; changes #1200 C1". Write "none" when no validation task is
-affected. -->
+Related issue: N/A
+<!-- Fixes do not need an issue. Replace N/A with a relevant existing issue.
+Use "Closes #NNN" for each issue fully resolved by this PR, or
+"Closes Silo-Server/<repo>#NNN" across repositories. For a feature (feat)
+from an author without triage access, link an issue in this repository
+labeled `accepted`. -->
+
+Other clients: N/A (no client-visible change)
+<!-- For visible changes, describe any gaps on Apple, Android, Roku and Web.
+Link existing work or explain why a client needs no change. -->
 
 A short plain-language summary: what goes wrong, who it affects, and what this
 change does about it. Details come after.
@@ -50,8 +48,9 @@ blur private details in anything attached here. To keep captures private instead
 publish them to evidence.siloserver.org, where only you and Silo maintainers can open
 them, and replace the table with
 `Evidence: https://evidence.siloserver.org/r/silo-android/pr-<number>/`. When nothing
-visible changes, replace this section's content with "Evidence: none, no user-visible
-change". -->
+visible changes, replace the table with how you checked the change: the steps you ran,
+the build or commit, and trimmed test results. Every pull request needs evidence; a
+contributor's pull request still without it 24 hours after opening is closed. -->
 
 ## Risks
 
@@ -62,7 +61,7 @@ identified".
 
 - [ ] I read and can explain the complete diff.
 - [ ] This pull request addresses one concern.
-- [ ] The Evidence section shows every change a user can see, or says there is none.
+- [ ] The Evidence section shows every change a user can see, or how I checked a change nobody sees.
 
 ## AI Disclosure
 

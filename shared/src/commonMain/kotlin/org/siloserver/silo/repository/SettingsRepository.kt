@@ -66,8 +66,12 @@ class SettingsRepository(
      * family half of the identity rides the `X-Silo-Client-Family` header the
      * auth interceptor attaches.
      */
-    suspend fun setProfileClientValue(key: String, value: JsonElement): ApiResult<StoredSettingValue> =
-        settingsApi.putValue(key, SettingScopeIdentity.profileClient(), value)
+    suspend fun setProfileClientValue(
+        key: String,
+        value: JsonElement,
+        authority: org.siloserver.silo.network.AuthScopeSnapshot? = null,
+    ): ApiResult<StoredSettingValue> =
+        settingsApi.putValue(key, SettingScopeIdentity.profileClient(), value, authority = authority)
 
     suspend fun clearProfileClientValue(key: String): ApiResult<Unit> =
         treatMissingAsCleared(settingsApi.deleteValue(key, SettingScopeIdentity.profileClient()))
@@ -87,8 +91,11 @@ class SettingsRepository(
     suspend fun setMigrationDeviceValue(key: String, value: JsonElement, authority: org.siloserver.silo.network.AuthScopeSnapshot): ApiResult<StoredSettingValue> =
         settingsApi.putValue(key, SettingScopeIdentity.profileDevice(), value, authority.profileId, authority)
 
-    suspend fun clearProfileDeviceValue(key: String): ApiResult<Unit> =
-        treatMissingAsCleared(settingsApi.deleteValue(key, SettingScopeIdentity.profileDevice()))
+    suspend fun clearProfileDeviceValue(
+        key: String,
+        authority: org.siloserver.silo.network.AuthScopeSnapshot? = null,
+    ): ApiResult<Unit> =
+        treatMissingAsCleared(settingsApi.deleteValue(key, SettingScopeIdentity.profileDevice(), authority = authority))
 
     /**
      * 404 on a DELETE means nothing was stored there, which is the state the

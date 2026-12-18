@@ -1,5 +1,6 @@
 package org.siloserver.silo.tv.ui.components
 
+import org.siloserver.silo.common.i18n.sectionTitle
 import org.siloserver.silo.model.catalog.seriesHeroBackdrop
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -33,6 +34,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +52,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.tv.material3.MaterialTheme
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.size.Scale
 import org.siloserver.silo.common.settings.LocalShowTitleArt
 import org.siloserver.silo.model.catalog.ItemDetail
 import org.siloserver.silo.model.section.ResolvedSection
@@ -67,6 +71,7 @@ import org.siloserver.silo.tv.ui.focus.toTvReturnSections
 import org.siloserver.silo.tv.ui.focus.tvReturnItemId
 import org.siloserver.silo.tv.ui.focus.tvReturnItemIds
 import org.siloserver.silo.common.cards.LocalCardPresentation
+import org.siloserver.silo.model.section.SectionCollectionCard
 import org.siloserver.silo.model.section.SectionItem
 import org.siloserver.silo.model.settings.CardPresentation
 import org.siloserver.silo.network.ApiResult
@@ -76,8 +81,10 @@ import org.siloserver.silo.tv.ui.theme.Spacing
 import org.siloserver.silo.tv.ui.theme.TvArtworkDimens
 import org.siloserver.silo.tv.ui.theme.TvSkyline
 import org.siloserver.silo.tv.ui.theme.TvSmoothBringIntoViewSpec
+import org.siloserver.silo.tv.ui.util.isAudiobookMediaType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -177,20 +184,44 @@ fun TvSkylineSectionFeed(
     longClickActionForSection: (ResolvedSection, SectionItem) -> (() -> Unit)? = { _, _ -> null },
     /**
      * Opens a row's full page. When set, rows show at most
-     * [SECTION_ROW_MAX_ITEMS] cards and every non-featured row ends with an
-     * "Explore all" card; returning from the page restores focus to it.
+     * [SECTION_ROW_MAX_ITEMS] cards and a row that [offersExploreAll] ends with
+     * an "Explore all" card; returning from the page restores focus to it.
      */
     onExploreAllForSection: ((ResolvedSection) -> Unit)? = null,
     onContentUpFallbackChanged: ((((Boolean) -> Boolean)?) -> Unit)? = null,
     /** Re-reads [sections] after the marquee translated a card's description. */
     onMarqueeTranslated: () -> Unit = {},
+    /**
+     * Opens a card of a row of collections. Without it such rows are left
+     * out, since their cards could not open anything.
+     */
+    onCollectionClick: ((SectionCollectionCard) -> Unit)? = null,
+    /** Off on a Movies- or Series-scoped library page, where a collection's whole count is wrong. */
+    showCollectionCounts: Boolean = true,
 ) {
     val exploresRows = onExploreAllForSection != null
-    val rows = remember(sections, exploresRows) {
-        sections.filter { it.items.isNotEmpty() }
-            .let { nonEmpty -> if (exploresRows) nonEmpty.map { it.cappedForRow() } else nonEmpty }
+    val opensCollections = onCollectionClick != null
+    val rows = remember(sections, exploresRows, opensCollections) {
+        sections.mapNotNull { section ->
+            when {
+                // A row of collections shows every card and is never capped.
+                // Duplicate cards would break its lazy keys and return ids.
+                section.isCollectionRow -> section
+                    .takeIf { opensCollections && it.collections.isNotEmpty() }
+                    ?.let { row -> row.copy(collections = row.collections.distinctBy { it.rowKey }) }
+                section.items.isEmpty() -> null
+                exploresRows -> section.cappedForRow()
+                else -> section
+            }
+        }
     }
     fun ResolvedSection.showsExploreAll() = exploresRows && offersExploreAll
+    // Only a feed showing collections reads who made them.
+    val collectionOwners = if (rows.any { it.isCollectionRow }) {
+        rememberTvCollectionOwners()
+    } else {
+        TvCollectionOwners()
+    }
     val diagnosticsSurface = when {
         surfaceKey == "home" -> DiagnosticsListSurface.TV_HOME
         surfaceKey == "for_you" -> DiagnosticsListSurface.TV_FOR_YOU
@@ -200,7 +231,9 @@ fun TvSkylineSectionFeed(
     val diagnosticsListSnapshot = remember(rows, sectionsComplete) {
         DiagnosticsListSnapshot.fromKeys(
             keys = rows.map { it.id },
-            rowKeys = rows.map { section -> section.items.map { it.contentId } },
+            rowKeys = rows.map { section ->
+                if (section.isCollectionRow) section.tvReturnItemIds() else section.items.map { it.contentId }
+            },
             fullyResolved = sectionsComplete,
         )
     }
@@ -215,14 +248,19 @@ fun TvSkylineSectionFeed(
     val catalogRepository: CatalogRepository = koinInject()
     val fetchDetail: suspend (String) -> ItemDetail? = remember(catalogRepository) {
         { contentId ->
-            (catalogRepository.getItemDetailForPrefetch(contentId) as? ApiResult.Success)?.data
+            // A collection card's marquee id names no title; never ask for it.
+            if (isTvCollectionMarqueeId(contentId)) {
+                null
+            } else {
+                (catalogRepository.getItemDetailForPrefetch(contentId) as? ApiResult.Success)?.data
+            }
         }
     }
     val marquee = rememberTvFocusMarqueeState(fetchDetail = fetchDetail)
     SideEffect { marquee.refreshSources(rows) }
     val initialMarqueeSeed = remember(rows) {
         rows.firstOrNull()?.let { section ->
-            section.items.firstOrNull()?.let { item ->
+            section.tvMarqueeItems().firstOrNull()?.let { item ->
                 TvSkylineMarqueeSeed(
                     item = item,
                     rowTitle = section.title,
@@ -250,6 +288,7 @@ fun TvSkylineSectionFeed(
     // the new bounds below in case rows were added/removed.
     var focusedRowIndex by remember { mutableIntStateOf(-1) }
     var focusedItemIndex by remember { mutableIntStateOf(-1) }
+    var focusedSectionId by remember { mutableStateOf<String?>(null) }
     var focusedContentId by remember { mutableStateOf<String?>(null) }
     // The focused card's return identity (see tvReturnItemId). Differs from
     // focusedContentId on progress rows, where it names the show, not the episode.
@@ -388,19 +427,25 @@ fun TvSkylineSectionFeed(
     LaunchedEffect(rows) {
         val previousContentId = focusedContentId
         val previousReturnItemId = focusedReturnItemId
-        // The "Explore all" card is still there while its row still offers it.
+        // Dismissing a progress card removes its focus node even when the
+        // same title remains in a different row. Follow its own row by id.
+        val rowIndex = rows.indexOfFirst { it.id == focusedSectionId }
+        val previousRow = rows.getOrNull(rowIndex)
+        if (rowIndex >= 0) focusedRowIndex = rowIndex
         val focusedItemWasRemoved = previousContentId != null &&
             if (previousContentId == TvExploreAllItemId) {
-                rows.getOrNull(focusedRowIndex)?.showsExploreAll() != true
+                previousRow?.showsExploreAll() != true
+            } else if (isTvCollectionMarqueeId(previousContentId)) {
+                previousRow?.collections.orEmpty().none { TvCollectionMarqueeIdPrefix + it.rowKey == previousContentId }
             } else {
-                rows.none { row -> row.items.any { it.contentId == previousContentId } }
+                previousRow?.items.orEmpty().none { it.contentId == previousContentId }
             }
         if (focusedRowIndex >= rows.size) {
             focusedRowIndex = (rows.size - 1).coerceAtLeast(-1)
         }
         if (focusedRowIndex in rows.indices) {
             val row = rows[focusedRowIndex]
-            val slots = row.items.size + if (row.showsExploreAll()) 1 else 0
+            val slots = row.tvReturnItemIds().size + if (row.showsExploreAll()) 1 else 0
             if (focusedItemIndex >= slots) focusedItemIndex = (slots - 1).coerceAtLeast(-1)
         }
         // Same guard as browse re-arming: a refresh that removes whatever
@@ -408,11 +453,11 @@ fun TvSkylineSectionFeed(
         // viewer launched from.
         if (focusedItemWasRemoved && focusedRowIndex in rows.indices && restorationsInFlight == 0) {
             val targetRow = rows[focusedRowIndex]
-            if (targetRow.items.isNotEmpty()) {
-                val itemIndex = focusedItemIndex.coerceIn(0, targetRow.items.lastIndex)
-                // A progress-row card that advanced to the next episode is
-                // still the same show; follow it rather than the old slot.
-                val rowReturnIds = targetRow.tvReturnItemIds()
+            // A progress-row card that advanced to the next episode is still
+            // the same show; follow it rather than the old slot.
+            val rowReturnIds = targetRow.tvReturnItemIds()
+            if (rowReturnIds.isNotEmpty()) {
+                val itemIndex = focusedItemIndex.coerceIn(0, rowReturnIds.lastIndex)
                 returnTarget = TvReturnTarget(
                     sectionId = targetRow.id,
                     itemId = previousReturnItemId?.takeIf { it in rowReturnIds }
@@ -430,11 +475,13 @@ fun TvSkylineSectionFeed(
     val rowBandScope = rememberCoroutineScope()
     // Skyline matches tvOS' view-aligned row stack: vertical motion is owned by
     // this feed, while each row's LazyRow still handles horizontal card scroll.
-    val onItemFocused: (SectionItem, ResolvedSection, Int, Int) -> Unit =
-        { item, section, rowIndex, itemIndex ->
-        val returnItemId = section.tvReturnItemId(item)
+    // [returnItemId] is the card's return identity (see tvReturnItemIds); a
+    // collection card previews [item] as a stand-in built from its poster.
+    val onItemFocused: (SectionItem, String, ResolvedSection, Int, Int) -> Unit =
+        { item, returnItemId, section, rowIndex, itemIndex ->
         marquee.preview(item, section.title, section.id)
         focusedRowIndex = rowIndex
+        focusedSectionId = section.id
         focusedItemIndex = itemIndex
         focusedContentId = item.contentId
         focusedReturnItemId = returnItemId
@@ -476,6 +523,7 @@ fun TvSkylineSectionFeed(
     // marquee on the last card previewed.
     val onExploreAllFocused: (ResolvedSection, Int) -> Unit = { section, rowIndex ->
         focusedRowIndex = rowIndex
+        focusedSectionId = section.id
         focusedItemIndex = section.items.size
         focusedContentId = TvExploreAllItemId
         focusedReturnItemId = TvExploreAllItemId
@@ -501,14 +549,17 @@ fun TvSkylineSectionFeed(
                 backdropHeight = TvArtworkDimens.HeroArtHeight.roundToPx(),
                 logoWidth = TvArtworkDimens.MarqueeLogoWidth.roundToPx(),
                 logoHeight = TvArtworkDimens.MarqueeLogoHeight.roundToPx(),
+                coverHeight = TvHeroCoverHeight.roundToPx(),
             )
         }
     }
     LaunchedEffect(rows, settledFocus, fetchDetail, prefetchLogos, heroPreload) {
         val focus = settledFocus ?: return@LaunchedEffect
         val row = rows.getOrNull(focus.rowIndex) ?: return@LaunchedEffect
+        // A row of collections warms its cards' backdrops through their
+        // stand-ins; their detail fetch is a no-op (see fetchDetail).
         val window = settledPrefetchItems(
-            items = row.items,
+            items = row.tvMarqueeItems(),
             rawFocusedContentId = focus.contentId,
             settledContentId = focus.contentId,
             radius = HeroFocusPrefetchRadius,
@@ -571,6 +622,28 @@ fun TvSkylineSectionFeed(
                     }
                 }
             }.awaitAll()
+        }
+    }
+    // A framed cover prefers a real backdrop from detail, then a sharper poster.
+    LaunchedEffect(marquee, heroPreload) {
+        snapshotFlow { marquee.pendingCover }.collectLatest { cover ->
+            if (cover == null) return@collectLatest
+            // The same size and FILL scale the framed cover's Crop request
+            // resolves to, so its memory-cache lookup accepts this decode. A
+            // FIT decode of an off-shape cover comes back too small for it.
+            val aspect = cover.aspect
+            val width = if (aspect == null) heroPreload.backdropWidth else with(density) {
+                (TvHeroCoverHeight * aspect).roundToPx()
+            }
+            val height = if (aspect == null) heroPreload.backdropHeight else heroPreload.coverHeight
+            val result = SingletonImageLoader.get(context).execute(
+                ImageRequest.Builder(context)
+                    .data(cover.url)
+                    .size(width, height)
+                    .scale(Scale.FILL)
+                    .build(),
+            )
+            if (result is SuccessResult) marquee.markCoverLoaded(cover.url)
         }
     }
 
@@ -710,7 +783,8 @@ fun TvSkylineSectionFeed(
     // index-only check reports success for whatever now occupies the slot.
     fun hasLandedOnReturnTarget(): Boolean {
         val located = currentResolution as? TvReturnResolution.Located ?: return false
-        return focusedRowIndex == located.sectionIndex && focusedReturnItemId == located.itemId
+        return focusedSectionId == located.sectionId && focusedRowIndex == located.sectionIndex &&
+            focusedReturnItemId == located.itemId
     }
 
     val detailReturnRowContainerFocusRequester = remember { FocusRequester() }
@@ -965,6 +1039,7 @@ fun TvSkylineSectionFeed(
             TvFocusMarquee(
                 content = marquee.content,
                 detailLine = marquee.enrichment?.detailLine,
+                airDate = marquee.enrichment?.airDate,
                 translation = rememberTvMarqueeTranslation(
                     item = marquee.content?.source,
                     autoTranslate = isFeaturedMarqueeContent(marquee.content, rows),
@@ -1001,13 +1076,62 @@ fun TvSkylineSectionFeed(
                     itemsIndexed(
                         items = rows,
                         key = { _, row -> row.id },
-                        contentType = { _, _ -> "skyline-section-row" },
+                        contentType = { _, row ->
+                            if (row.isCollectionRow) "skyline-collection-row" else "skyline-section-row"
+                        },
                     ) { rowIndex, section ->
                         val isFirstRow = section.id == firstRowId
-                        val showProgress = showProgressForSection(section)
                         val isReturnRow = locatedReturn?.sectionIndex == rowIndex
+                        if (section.isCollectionRow) {
+                            TvCollectionRow(
+                                title = sectionTitle(section),
+                                collections = section.collections,
+                                onCollectionClick = { card, index ->
+                                    returnTarget = TvReturnTarget(
+                                        sectionId = section.id,
+                                        itemId = card.rowKey,
+                                        sectionIndex = rowIndex,
+                                        itemIndex = index,
+                                    )
+                                    returnGeneration++
+                                    detailReturnPending = true
+                                    onCollectionClick?.invoke(card)
+                                },
+                                onCollectionFocused = { card, index ->
+                                    onItemFocused(card.tvMarqueeItem(), card.rowKey, section, rowIndex, index)
+                                },
+                                startPadding = TvSkyline.safeAreaX,
+                                endPadding = Spacing.safeArea,
+                                itemSpacing = TvSkylineItemSpacing,
+                                rowTopPadding = TvSkylineRowCardVerticalPadding,
+                                rowBottomPadding = TvSkylineRowCardVerticalPadding,
+                                posterWidth = RowDimens.DensePosterWidth *
+                                    presentation.posterSize.posterScale,
+                                owners = collectionOwners,
+                                showCounts = showCollectionCounts,
+                                firstItemFocusRequester = resolvedFirstRowFocusRequester
+                                    .takeIf { isFirstRow },
+                                rowContainerFocusRequester = when {
+                                    isFirstRow -> firstRowContainerFocusRequester
+                                    isReturnRow -> detailReturnRowContainerFocusRequester
+                                    else -> null
+                                },
+                                firstItemFocusRequest = if (isFirstRow) firstRowFocusRequest else 0,
+                                restoreFocusIndex = if (isReturnRow) locatedReturn?.itemIndex ?: -1 else -1,
+                                // Gated on a ladder in flight, as for media rows below.
+                                restoreFocusRequest = if (isReturnRow && restorationsInFlight > 0) {
+                                    returnRestoreRequest
+                                } else {
+                                    0
+                                },
+                                restoreFocusRequester = detailReturnItemFocusRequester
+                                    .takeIf { isReturnRow },
+                            )
+                            return@itemsIndexed
+                        }
+                        val showProgress = showProgressForSection(section)
                         TvMediaRow(
-                            title = section.title,
+                            title = sectionTitle(section),
                             items = section.items,
                             onItemClick = { contentId ->
                                 val item = section.items.firstOrNull { it.contentId == contentId }
@@ -1032,7 +1156,7 @@ fun TvSkylineSectionFeed(
                             itemSpacing = TvSkylineItemSpacing,
                             rowTopPadding = TvSkylineRowCardVerticalPadding,
                             rowBottomPadding = TvSkylineRowCardVerticalPadding,
-                            posterWidth = RowDimens.DensePosterWidth *
+                            posterWidth = tvSkylineDenseCardWidth(section) *
                                 presentation.posterSize.posterScale,
                             firstItemFocusRequester = resolvedFirstRowFocusRequester
                                 .takeIf { isFirstRow },
@@ -1069,7 +1193,7 @@ fun TvSkylineSectionFeed(
                             restoreFocusRequester = detailReturnItemFocusRequester
                                 .takeIf { isReturnRow },
                             onItemFocusedAtIndex = { item, itemIndex ->
-                                onItemFocused(item, section, rowIndex, itemIndex)
+                                onItemFocused(item, section.tvReturnItemId(item), section, rowIndex, itemIndex)
                             },
                             cardActions = { item -> cardActions(section, item) },
                             longClickAction = { item ->
@@ -1120,6 +1244,7 @@ private data class HeroPreloadSizes(
     val backdropHeight: Int,
     val logoWidth: Int,
     val logoHeight: Int,
+    val coverHeight: Int,
 )
 
 private const val HeroFocusPrefetchRadius = 2
@@ -1149,6 +1274,17 @@ private val TvSkylineRowPreviewPeek = 24.dp // sliver of the next section's head
 
 /** The band never pushes the marquee below ~40% of the screen. */
 internal const val TvSkylineRowBandMaxFraction = 0.58f
+
+/**
+ * Card width for a Skyline row. A row of square audiobook covers is as wide
+ * as it needs to be as tall as a dense poster (tvOS
+ * `SiloTheme.Skyline.denseCardWidth(for:)`), so it fills the same band. Rows
+ * that mix shapes keep the poster width.
+ */
+internal fun tvSkylineDenseCardWidth(section: ResolvedSection): Dp {
+    val squareRow = section.items.isNotEmpty() && section.items.all { isAudiobookMediaType(it.type) }
+    return if (squareRow) RowDimens.DensePosterWidth * 3f / 2f else RowDimens.DensePosterWidth
+}
 
 internal fun tvSkylineRowBandHeight(presentation: CardPresentation): Dp {
     val cardHeight = RowDimens.DensePosterWidth * presentation.posterSize.posterScale * 3f / 2f

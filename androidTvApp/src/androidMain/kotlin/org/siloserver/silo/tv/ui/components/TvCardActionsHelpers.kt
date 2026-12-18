@@ -10,17 +10,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import org.siloserver.silo.common.R as CommonR
 import org.siloserver.silo.domain.MediaActionsCoordinator
 import org.siloserver.silo.model.catalog.BrowseItem
 import org.siloserver.silo.model.catalog.withWatched
 import org.siloserver.silo.model.catalog.MediaItemUserState
 import org.siloserver.silo.network.ApiResult
-import org.siloserver.silo.network.errorMessage
 import org.siloserver.silo.repository.MembershipActions
 import org.siloserver.silo.repository.port.MembershipPort
+import org.siloserver.silo.repository.withMembership
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
+import org.siloserver.silo.common.i18n.errorText
+import org.siloserver.silo.common.i18n.text
 
 /**
  * TV-side counterpart to
@@ -73,8 +76,7 @@ fun MediaActionsCoordinator.withMembershipChanges(
 ): MediaItemUserState {
     var displayed = userState ?: MediaItemUserState()
     membershipActions.values.filter { it.intent.key.itemId == contentId && it.baseline != null && memberships.current(it.intent) }.forEach {
-        displayed = if (it.intent.key.kind == MembershipPort.Kind.FAVORITE)
-            displayed.copy(isFavorite = it.baseline!!.present) else displayed.copy(inWatchlist = it.baseline!!.present)
+        displayed = displayed.withMembership(it.intent.key.kind, it.baseline!!.present)
     }
     return displayed
 }
@@ -121,10 +123,13 @@ fun MediaActionsCoordinator.tvCardActions(
 // The menu has already closed, so without this the rollback is the only sign
 // that the write failed.
 private fun showWatchedWriteFailed(context: Context, watched: Boolean, result: ApiResult<*>) {
-    val action = if (watched) "watched" else "unwatched"
+    val detail = result.errorText(CommonR.string.shell_card_markFailedRetry).text(context)
     Toast.makeText(
         context,
-        "Couldn't mark as $action. ${result.errorMessage("Try again.")}",
+        context.getString(
+            if (watched) CommonR.string.shell_card_markWatchedFailed else CommonR.string.shell_card_markUnwatchedFailed,
+            detail,
+        ),
         Toast.LENGTH_LONG,
     ).show()
 }

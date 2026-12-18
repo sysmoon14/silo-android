@@ -52,6 +52,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -59,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
+import org.siloserver.silo.common.R as CommonR
 import org.siloserver.silo.model.personal.UserLibrary
 import org.siloserver.silo.tv.ui.shell.TvLibraryPill
 import org.siloserver.silo.tv.ui.shell.TvLibraryTabType
@@ -75,8 +77,6 @@ internal val CascadeFlyoutPadding = 5.dp
 internal val CascadeFlyoutCornerRadius = 9.dp
 internal val CascadeMaxListHeight = 180.dp
 internal val TvCascadeSelectorMaxPanelWidth = 389.dp
-internal val CascadePanelHeaderSize = 14.sp
-internal val CascadeFlyoutHeaderSize = 14.sp
 internal val CascadeFooterTextSize = 14.sp
 internal val CascadeRowTextSize = 14.sp
 internal val CascadeRowIconSize = 15.dp
@@ -105,8 +105,6 @@ internal val CascadeFlyoutRowCornerRadius = 6.dp
 private val CascadeRowSpacing = 7.dp
 private val CascadeRowTrailingIconSize = 9.5.dp
 private val CascadeFlyoutRowSpacing = 6.dp
-private val CascadePanelHeaderTracking = 1.5.sp
-private val CascadeFlyoutHeaderTracking = 1.45.sp
 private val CascadeFooterTracking = 0.45.sp
 private val CascadeFooterLineHeight = 18.sp
 private const val CascadeFlyoutFollowDelayMillis = 80L
@@ -143,25 +141,24 @@ fun TvForYouSelector(
             .padding(CascadePanelPadding)
             .focusGroup(),
     ) {
-        CascadePanelHeader("FOR YOU")
         // Recommendations first: it is the tab's landing content, so entry
         // focus sits on what the viewer is already looking at.
         CascadeActionRow(
-            title = "Recommendations",
+            title = stringResource(CommonR.string.forYou_recommendations),
             icon = Icons.Filled.AutoAwesome,
             entersPanel = entersPanel,
             focusRequester = recommendationsFocus,
             onSelect = onRecommendations,
         )
         CascadeActionRow(
-            title = "Favorites",
+            title = stringResource(CommonR.string.menu_favorites),
             icon = Icons.Filled.Favorite,
             entersPanel = entersPanel,
             focusRequester = favoritesFocus,
             onSelect = onFavorites,
         )
         CascadeActionRow(
-            title = "Watchlist",
+            title = stringResource(CommonR.string.menu_watchlist),
             icon = Icons.Filled.Bookmark,
             entersPanel = entersPanel,
             focusRequester = watchlistFocus,
@@ -326,7 +323,6 @@ fun TvCascadeSelector(
                     .tvSkylinePanelChrome()
                     .padding(CascadePanelPadding),
             ) {
-                CascadePanelHeader(anchorLibrary.name.uppercase())
                 pills.forEach { pill ->
                     val requester = visiblePillRequesters.getValue(pill)
                     CascadeSectionRow(
@@ -395,7 +391,6 @@ fun TvCascadeSelector(
                         .tvSkylinePanelChrome()
                         .padding(CascadePanelPadding),
                 ) {
-                    CascadePanelHeader(type.librariesHeader)
                     LazyColumn(
                         state = lazyListState,
                         modifier = Modifier.heightIn(max = CascadeMaxListHeight),
@@ -443,7 +438,6 @@ fun TvCascadeSelector(
                         .tvSkylinePanelChrome()
                         .padding(CascadePanelPadding),
                 ) {
-                    CascadePanelHeader(type.librariesHeader)
                     rowsContent()
                     CascadePanelFooter(isSingleLibrary = false)
                 }
@@ -462,9 +456,8 @@ fun TvCascadeSelector(
                     .offset { IntOffset(0, flyoutTopOffset) }
                     .width(CascadeFlyoutWidth)
                     .tvSkylinePanelChrome(corner = CascadeFlyoutCornerRadius)
-                    .padding(CascadeFlyoutPadding),
+                    .padding(horizontal = CascadeFlyoutPadding, vertical = CascadePanelPadding),
             ) {
-                CascadeFlyoutHeader(anchorLibrary.name)
                 pills.forEach { pill ->
                     val requester = visiblePillRequesters.getValue(pill)
                     CascadeSectionRow(
@@ -499,47 +492,11 @@ fun TvCascadeSelector(
 }
 
 @Composable
-internal fun CascadePanelHeader(text: String) {
-    Text(
-        text = text,
-        color = SiloOnSurface.copy(alpha = 0.38f),
-        fontSize = CascadePanelHeaderSize,
-        fontWeight = FontWeight.Medium,
-        letterSpacing = CascadePanelHeaderTracking,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp)
-            .padding(top = 4.dp, bottom = 5.dp),
-    )
-}
-
-@Composable
-private fun CascadeFlyoutHeader(text: String) {
-    Text(
-        text = text.uppercase(),
-        color = SiloOnSurface.copy(alpha = 0.38f),
-        fontSize = CascadeFlyoutHeaderSize,
-        fontWeight = FontWeight.Medium,
-        letterSpacing = CascadeFlyoutHeaderTracking,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 7.dp)
-            .padding(top = 3.dp, bottom = 4.dp),
-    )
-}
-
-@Composable
 private fun CascadePanelFooter(isSingleLibrary: Boolean) {
     CascadePanelFooter(
-        caption = if (isSingleLibrary) {
-            "Press opens the section · Menu closes"
-        } else {
-            "Press opens the library · → jumps to a section · Menu closes"
-        },
+        caption = stringResource(
+            if (isSingleLibrary) CommonR.string.menu_cascade_hintSingle else CommonR.string.menu_cascade_hint,
+        ),
     )
 }
 
@@ -645,7 +602,7 @@ private fun CascadeSectionRow(
 
     CascadeRowChrome(
         icon = pill.icon,
-        title = pill.title,
+        title = stringResource(pill.titleRes),
         trailingIcon = null,
         isFocused = isFocused,
         interactionSource = interactionSource,

@@ -1,11 +1,8 @@
 package org.siloserver.silo.android.ui.screens.profiles
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,13 +26,17 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import org.siloserver.silo.android.ui.components.ErrorView
 import org.siloserver.silo.android.ui.screens.auth.AuthColors
 import org.siloserver.silo.android.ui.screens.auth.AuthErrorBanner
 import org.siloserver.silo.android.ui.screens.auth.SiloButton
 import org.siloserver.silo.android.ui.screens.auth.SiloTextField
+import org.siloserver.silo.common.R as CommonR
+import org.siloserver.silo.common.i18n.text
 import org.siloserver.silo.common.ui.components.ProfileAvatarRef
 import org.siloserver.silo.model.profile.displayProfileQualityPreference
 import org.koin.compose.viewmodel.koinViewModel
@@ -46,7 +47,7 @@ import org.koin.compose.viewmodel.koinViewModel
  * @param profileId The ID of the profile to edit.
  * @param onNavigateBack Called when the user presses the back arrow or save succeeds.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditProfileScreen(
     profileId: String,
@@ -75,7 +76,7 @@ fun EditProfileScreen(
         TopAppBar(
             title = {
                 Text(
-                    text = "Edit Profile",
+                    text = stringResource(CommonR.string.profiles_edit_title),
                     fontWeight = FontWeight.SemiBold,
                     color = AuthColors.OnBackground,
                 )
@@ -84,7 +85,7 @@ fun EditProfileScreen(
                 IconButton(onClick = onNavigateBack) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
+                        contentDescription = stringResource(CommonR.string.common_back),
                         tint = AuthColors.OnBackground,
                     )
                 }
@@ -99,6 +100,11 @@ fun EditProfileScreen(
             ) {
                 CircularProgressIndicator(color = AuthColors.Primary)
             }
+        } else if (state.requestsAllowedSupported == null) {
+            ErrorView(
+                message = state.error?.text() ?: stringResource(CommonR.string.profiles_error_loadOne),
+                onRetry = { viewModel.loadProfile(profileId) },
+            )
         } else {
             Column(
                 modifier = Modifier
@@ -108,12 +114,12 @@ fun EditProfileScreen(
                     .padding(horizontal = 24.dp),
             ) {
                 state.error?.let { error ->
-                    AuthErrorBanner(message = error)
+                    AuthErrorBanner(message = error.text())
                     Spacer(modifier = Modifier.height(8.dp))
                 }
 
                 // -- Avatar selection --
-                SectionHeader("Avatar")
+                SectionHeader(stringResource(CommonR.string.profiles_form_avatar))
 
                 ProfileAvatar(
                     avatar = ProfileAvatarRef(state.selectedAvatar, state.selectedAvatarUrl),
@@ -124,18 +130,8 @@ fun EditProfileScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    for (avatarRef in AvatarOptions.presets) {
-                        AvatarPickerItem(
-                            avatarRef = avatarRef,
-                            isSelected = state.selectedAvatar == avatarRef,
-                            onClick = { viewModel.onAvatarSelected(avatarRef) },
-                        )
-                    }
+                if (state.farmAvatarsSupported) {
+                    FarmAvatarPicker(state.selectedAvatar, viewModel::onAvatarSelected)
                 }
 
                 Spacer(modifier = Modifier.height(24.dp))
@@ -144,17 +140,17 @@ fun EditProfileScreen(
                 SiloTextField(
                     value = state.name,
                     onValueChange = viewModel::onNameChanged,
-                    label = "Profile Name",
+                    label = stringResource(CommonR.string.profiles_form_name),
                 )
 
                 Spacer(modifier = Modifier.height(24.dp))
 
                 // -- Child profile toggle --
                 SwitchRow(
-                    label = "Child Profile",
+                    label = stringResource(CommonR.string.newProfile_child),
                     checked = state.access.isChild,
                     onCheckedChange = viewModel::onChildToggled,
-                    subtitle = "Fills in kid-friendly limits below",
+                    subtitle = stringResource(CommonR.string.profiles_form_childDetail),
                 )
 
                 // -- Rating ceiling + library allowlist (every profile, as on the web) --
@@ -168,11 +164,21 @@ fun EditProfileScreen(
                     onRetryLibraries = viewModel::loadLibraries,
                 )
 
+                if (state.requestsAllowedSupported == true) {
+                    Spacer(modifier = Modifier.height(24.dp))
+                    SwitchRow(
+                        label = stringResource(CommonR.string.newProfile_requestsAllowed),
+                        checked = state.access.requestsAllowed,
+                        onCheckedChange = viewModel::onRequestsAllowedToggled,
+                        subtitle = stringResource(CommonR.string.newProfile_requestsAllowedHelp),
+                    )
+                }
+
                 Spacer(modifier = Modifier.height(24.dp))
 
                 // -- PIN --
                 SwitchRow(
-                    label = "Require PIN",
+                    label = stringResource(CommonR.string.profiles_form_requirePin),
                     checked = state.pinEnabled,
                     onCheckedChange = viewModel::onPinToggled,
                 )
@@ -182,7 +188,7 @@ fun EditProfileScreen(
                     SiloTextField(
                         value = state.pin,
                         onValueChange = viewModel::onPinChanged,
-                        label = "New 4-Digit PIN (leave blank to keep current)",
+                        label = stringResource(CommonR.string.profiles_edit_pinLabel),
                         keyboardType = KeyboardType.NumberPassword,
                     )
                 }
@@ -191,9 +197,10 @@ fun EditProfileScreen(
 
                 // -- Quality preference --
                 DropdownField(
-                    label = "Quality Preference",
-                    selected = displayProfileQualityPreference(state.qualityPreference),
+                    label = stringResource(CommonR.string.profiles_form_quality),
+                    selected = qualityOptionLabel(displayProfileQualityPreference(state.qualityPreference)),
                     options = QUALITY_OPTIONS,
+                    optionLabel = { qualityOptionLabel(it) },
                     onSelected = viewModel::onQualitySelected,
                 )
 
@@ -201,18 +208,21 @@ fun EditProfileScreen(
 
                 // -- Subtitle mode --
                 DropdownField(
-                    label = "Subtitles",
-                    selected = state.subtitleMode?.replace("_", " ")
-                        ?.replaceFirstChar { it.uppercaseChar() }
-                        ?: "Off",
+                    label = stringResource(CommonR.string.profiles_form_subtitles),
+                    selected = subtitleModeLabel(
+                        state.subtitleMode?.replace("_", " ")
+                            ?.replaceFirstChar { it.uppercaseChar() }
+                            ?: "Off",
+                    ),
                     options = SUBTITLE_MODES,
+                    optionLabel = { subtitleModeLabel(it) },
                     onSelected = viewModel::onSubtitleModeSelected,
                 )
 
                 Spacer(modifier = Modifier.height(32.dp))
 
                 SiloButton(
-                    text = "Save Changes",
+                    text = stringResource(CommonR.string.profiles_edit_save),
                     onClick = viewModel::onSaveClick,
                     isLoading = state.isSaving,
                 )

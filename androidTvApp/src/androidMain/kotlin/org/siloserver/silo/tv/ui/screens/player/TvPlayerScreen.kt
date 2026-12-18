@@ -2,6 +2,13 @@
 
 package org.siloserver.silo.tv.ui.screens.player
 
+import org.siloserver.silo.common.player.watchparty.WatchPartyOverlay
+import org.siloserver.silo.common.i18n.LocaleFormat
+import org.siloserver.silo.common.i18n.displayUppercase
+import org.siloserver.silo.common.i18n.stringResourceWithNames
+import org.siloserver.silo.common.i18n.localizedResources
+import org.siloserver.silo.common.ui.seasonLabel
+import org.siloserver.silo.common.i18n.text
 import org.siloserver.silo.playback.SubtitleSyncNotice
 import android.app.Activity
 import android.content.ComponentName
@@ -16,6 +23,7 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -49,6 +57,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
@@ -74,9 +84,12 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -87,6 +100,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
@@ -129,15 +143,19 @@ import org.siloserver.silo.common.player.ActivePlayerHolder
 import org.siloserver.silo.common.player.AudioCapabilityManager
 import org.siloserver.silo.common.player.DisplayHdrProbe
 import org.siloserver.silo.common.player.playbackDisplayId
+import org.siloserver.silo.common.player.DisplayModeSwitchGuard
 import org.siloserver.silo.common.player.HdrDisplayController
 import org.siloserver.silo.common.player.LetterboxInsets
+import org.siloserver.silo.common.player.PlaybackSpeedAudioPolicy
+import org.siloserver.silo.common.player.DecodedAudioRemountEffect
+import org.siloserver.silo.common.player.TrackSelectionSettle
 import org.siloserver.silo.common.player.PlayWhenReadyReconciliationGate
 import org.siloserver.silo.common.player.PlaybackCapabilityDetector
 import org.siloserver.silo.common.player.PlaybackPreflightListener
+import org.siloserver.silo.common.player.PlayerErrorMountAttribution
+import org.siloserver.silo.common.player.playerErrorMountAttribution
 import org.siloserver.silo.common.player.NoticeTone
 import org.siloserver.silo.common.player.PlayerNotice
-import org.siloserver.silo.common.player.video.markerSkipTarget
-import org.siloserver.silo.common.player.video.MarkerSkipTarget
 import org.siloserver.silo.common.player.video.ManualMarkerKind
 import org.siloserver.silo.common.player.SessionState
 import org.siloserver.silo.common.player.rememberPlayerSpinnerVisible
@@ -145,9 +163,13 @@ import org.siloserver.silo.common.player.SiloPlaybackService
 import org.siloserver.silo.common.player.SleepTimerState
 import org.siloserver.silo.common.player.SubtitleManager
 import org.siloserver.silo.common.player.VideoPlayerMediaSpec
+import org.siloserver.silo.common.player.plannedProgressiveBitrateBps
 import org.siloserver.silo.common.player.subtitlesForVideoMediaMount
 import org.siloserver.silo.common.player.mediaMountKey
 import org.siloserver.silo.common.player.mountedPlaybackKey
+import org.siloserver.silo.common.player.updatedVideoDecoderCounters
+import org.siloserver.silo.common.player.renderedVideoFrames
+import org.siloserver.silo.common.player.VideoPlaybackAnalyticsListener
 import org.siloserver.silo.common.player.videoMountToken
 import org.siloserver.silo.common.player.backend.VideoPlaybackBackend
 import org.siloserver.silo.common.player.backend.VideoPlaybackBackendFactory
@@ -176,6 +198,7 @@ import org.siloserver.silo.tv.cast.SiloCastVolumeState
 import org.siloserver.silo.tv.cast.TvSiloCastPlayerAdapter
 import org.siloserver.silo.tv.cast.TvSiloCastReceiver
 import org.siloserver.silo.tv.data.preferences.PlaybackQuality
+import org.siloserver.silo.tv.ui.screens.cast.TvRemotePlaybackTransition
 import org.siloserver.silo.tv.ui.components.TvErrorScreen
 import org.siloserver.silo.tv.ui.components.TvMediaCard
 import org.siloserver.silo.tv.ui.focus.TvContentInitialFocusMaxAttempts
@@ -183,6 +206,12 @@ import org.siloserver.silo.tv.ui.focus.TvFocusLog
 import org.siloserver.silo.tv.ui.focus.claimFocusOrReport
 import org.siloserver.silo.tv.ui.focus.requestFocusUntilObserved
 import org.siloserver.silo.tv.ui.theme.TvSmoothBringIntoViewSpec
+import org.siloserver.silo.tv.ui.components.bidiIsolated
+import org.siloserver.silo.common.i18n.isRightToLeftText
+import org.siloserver.silo.common.i18n.currentNumberLocale
+import org.siloserver.silo.model.catalog.EpisodeLabel
+import org.siloserver.silo.model.catalog.EpisodeCodeStyle
+import org.siloserver.silo.common.i18n.text
 
 private const val CONTROLS_AUTO_HIDE_MS = 5_000L
 // Pre-revision-9 relative seeks: 10s back, 30s forward, matching tvOS
@@ -193,10 +222,19 @@ private val LEGACY_TV_VIDEO_SEEK_INTERVALS = SeekIntervalPair(backSeconds = 10, 
 private const val SKIP_FEEDBACK_HIDE_MS = 1_200L
 private const val CLEAN_SEEK_HOLD_THRESHOLD_MS = 300L
 private const val CLEAN_QUICK_SKIP_CAPTURE_MS = 200L
+/** How long after a pill answered Back in the key bridge the BackHandler still treats it as that press. */
+private const val PILL_BACK_PRESS_WINDOW_MS = 1_000L
+/** The same, for a press the bridge has not yet seen released: a long hold, bounded. */
+private const val PILL_BACK_PRESS_HELD_MS = 10_000L
 
-private enum class TvIdleOverlayFocusTarget {
-    Scrubber,
-    Transport,
+private sealed interface TvIdleOverlayFocusTarget {
+    data object Scrubber : TvIdleOverlayFocusTarget
+
+    /** The play/pause button. */
+    data object Transport : TvIdleOverlayFocusTarget
+
+    /** A named transport control, such as the menu button a closing menu returns to. */
+    data class Button(val target: TvTransportTarget) : TvIdleOverlayFocusTarget
 }
 
 private data class TvIdleOverlayFocusRequest(
@@ -212,24 +250,6 @@ private data class TvIdleOverlayFocusRequest(
 internal fun adjustedCleanPlaybackSeekRate(currentRate: Int, adjustment: Int): Int {
     if (adjustment == 0) return currentRate
     return TvSeekRateLadder.bumped(currentRate, adjustment)
-}
-
-/**
- * The HUD tab a Down press from clean playback should land on.
- *
- * Mirrors tvOS `preferredPlaybackHUDTab`: that press is nearly always reaching
- * for an audio or subtitle track, so route straight there rather than making
- * the viewer traverse from Info every time. Falls back to Video, which — like
- * Info and Subtitles — is always present in [visibleHudTabs], so this can
- * never name a tab the HUD would reject.
- */
-internal fun preferredPlaybackHudTab(
-    hasAudioTracks: Boolean,
-    hasSubtitleTracks: Boolean,
-): HudTab = when {
-    hasAudioTracks -> HudTab.Audio
-    hasSubtitleTracks -> HudTab.Subtitles
-    else -> HudTab.Video
 }
 
 internal fun shouldEnterCleanPlaybackSeekHold(
@@ -385,6 +405,9 @@ fun TvPlayerScreen(
     val activeMarkerSkipTarget by viewModel.manualMarkerSkipTarget.collectAsState()
     val introSkipCountdownRun by viewModel.introSkipCountdownRun.collectAsState()
     val introSkipTimerRunning by viewModel.introSkipTimerRunning.collectAsState()
+    val segmentSkipState by viewModel.segmentSkipState.collectAsState()
+    val segmentSkipCountdownRun by viewModel.segmentSkipCountdownRun.collectAsState()
+    val segmentSkipTimerRunning by viewModel.segmentSkipTimerRunning.collectAsState()
     val bufferingPill by viewModel.bufferingPill.collectAsState()
     val bufferingCountdownRun by viewModel.bufferingCountdownRun.collectAsState()
     val bufferingTimerRunning by viewModel.bufferingTimerRunning.collectAsState()
@@ -393,7 +416,14 @@ fun TvPlayerScreen(
     // The buffering pill's focused action, if any: root Select acts on it.
     var bufferingPillFocusedAction by remember { mutableStateOf<TvBufferingPillAction?>(null) }
     val subtitleAppearance by viewModel.subtitleAppearance.collectAsState()
+    val subtitleBrightness by viewModel.subtitleBrightnessState.effectiveBrightness.collectAsState()
     val subtitleTextOpacitySupported by viewModel.subtitleTextOpacitySupported.collectAsState()
+    val brightnessState = viewModel.subtitleBrightnessState
+    val storedSubtitleBrightness by brightnessState.brightness.collectAsState()
+    val subtitleBrightnessSupported by brightnessState.supported.collectAsState()
+    val subtitleBrightnessDeviceOverride by brightnessState.deviceOverride.collectAsState()
+    val subtitleBrightnessRange by brightnessState.activeDynamicRange.collectAsState()
+    val subtitlesMatchDevice by brightnessState.matchesDevice.collectAsState()
     val playbackSpeed by viewModel.playbackSpeed.collectAsState()
     val sleepTimerState by viewModel.sleepTimerState.collectAsState()
     val introSkipMode by viewModel.introSkipMode.collectAsState()
@@ -430,22 +460,31 @@ fun TvPlayerScreen(
     // Re-probe whenever the output route generation moves, so track
     // selection sees the same display facts as capability detection.
     val outputRouteGeneration by audioCapabilityManager.outputRouteGeneration.collectAsState()
-    val displayHdr = remember(outputRouteGeneration, currentPlaybackDisplayId, forceHdrPassthrough) {
+    val displayHdrProbe = remember(outputRouteGeneration, currentPlaybackDisplayId, forceHdrPassthrough) {
         DisplayHdrProbe.probeDetailed(
             context, currentPlaybackDisplayId, forcePassthrough = forceHdrPassthrough,
-        ).hdr
+        )
+    }
+    val displayHdr = displayHdrProbe.hdr
+    LaunchedEffect(displayHdrProbe) {
+        viewModel.subtitleBrightnessState.onDisplayHdrProbe(displayHdrProbe)
     }
     val audioCaps by audioCapabilityManager.capabilities.collectAsState()
     val rootFocus = remember { FocusRequester() }
     var playerRootHasFocus by remember { mutableStateOf(false) }
     var exitRequested by remember { mutableStateOf(false) }
-    var requestedHudTab by remember { mutableStateOf(HudTab.Info) }
-    var showQuickSubtitlePicker by remember { mutableStateOf(false) }
+    // The open player menu and what Playback shows in its place. Kept while
+    // the HUD is closed, so focus can return to the menu's button.
+    var hudMenu by remember { mutableStateOf(TvPlayerMenu.Info) }
+    var playbackDetail by remember { mutableStateOf<TvPlaybackDetail?>(null) }
+    // Whether a transport button has focus; Down there has nothing below it.
+    var transportRowHasFocus by remember { mutableStateOf(false) }
     var subtitleFocusedStableId by remember { mutableStateOf<String?>(null) }
     // Captured PlayerView reference so subtitleManager.applyAppearance can hit
     // the inflated subtitleView after the AndroidView factory runs. Mirrors
     // the phone PlayerScreen's `playerViewRef` pattern.
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
+    var surfaceRecoveryGeneration by remember { mutableIntStateOf(0) }
     // Latched on the first rendered frame and kept for this screen's life, so
     // remounts (subtitle changes, recovery) don't repaint the bars.
     var pictureShown by remember { mutableStateOf(false) }
@@ -531,7 +570,7 @@ fun TvPlayerScreen(
     val playWhenReadyReconciliationGate = remember(mediaController, roomId) {
         PlayWhenReadyReconciliationGate()
     }
-    val backendPlayer = sessionPlayer ?: mediaController
+    val backendPlayer = sessionPlayer
     val videoBackend = remember(backendPlayer, backendFactory) {
         backendPlayer?.let { player ->
             backendFactory.create(
@@ -542,24 +581,47 @@ fun TvPlayerScreen(
     // False until presets have been applied once for the current backend, so
     // only later capability changes wait for the route to settle.
     var trackPresetsApplied by remember(videoBackend) { mutableStateOf(false) }
+    var presetsDecodedAudioForSpeed by remember(videoBackend) { mutableStateOf(false) }
+    val presetsSettle = remember(videoBackend) { TrackSelectionSettle(TrackSelectionSettleMs) }
     LaunchedEffect(videoBackend) {
         videoBackend?.let { backend ->
             viewModel.onBackendCapabilities(backend.capabilities)
         }
     }
+    // The decoder's output range, for subtitle brightness. A reading from a
+    // mount other than the backend's current one counts as unknown. It is
+    // keyed by the nonce actually mounted: between a new plan and its mount,
+    // the outgoing decoder still reports, and the live nonce already names
+    // the next item. The view model keeps that nonce, so a screen recreated
+    // around the retained player keys readings the same way.
+    LaunchedEffect(videoBackend) {
+        val backend = videoBackend ?: return@LaunchedEffect
+        backend.decodedDynamicRange.collect { sample ->
+            viewModel.subtitleBrightnessState.onDecodedDynamicRange(
+                sample.rangeFor(backend.activeMountInstanceId),
+                viewModel.mountedTransportNonce.value,
+            )
+        }
+    }
+
     // A plan that promised the Dolby Vision Profile 8 base-layer route is
     // only valid while an ordinary HEVC decoder is reading the stream. The
     // renderer reports the decoder it actually opened; anything else becomes
     // a typed replan rather than an unverified presentation.
     LaunchedEffect(videoBackend) {
         val backend = videoBackend ?: return@LaunchedEffect
-        backend.baseLayerDecoderMismatch.collect { decoderName ->
-            if (decoderName == null) return@collect
+        backend.baseLayerDecoderMismatch.collect { mismatch ->
+            if (mismatch == null) return@collect
+            val activeMountId = backend.activeMountInstanceId ?: return@collect
+            if (mismatch.mountInstanceId != activeMountId) return@collect
             val mountNonce = mountedTransportNonce ?: return@collect
-            val plan = viewModel.uiState.value.playbackPlan
+            if (mismatch.mountToken != null && mismatch.mountToken != mountNonce) return@collect
+            val live = viewModel.uiState.value
+            if (live.transportMountNonce != mountNonce) return@collect
+            val plan = live.playbackPlan
             viewModel.onUnsupportedPlayback(
                 org.siloserver.silo.common.player.Playability.DvBaseLayerDecoderUnavailable(
-                    decoderName = decoderName,
+                    decoderName = mismatch.decoderName,
                     baseRange = plan?.source?.hdrFormat.orEmpty(),
                 ),
                 mountNonce,
@@ -567,6 +629,9 @@ fun TvPlayerScreen(
         }
     }
     var staleCastLaunch by remember(castLaunchId) { mutableStateOf(false) }
+    val remoteStart = remember(siloCastReceiver, castLaunchId) {
+        siloCastReceiver.preparingForLaunch(castLaunchId)
+    }
     TvSiloCastPlayerRegistration(
         siloCastReceiver = siloCastReceiver,
         viewModel = viewModel,
@@ -607,6 +672,14 @@ fun TvPlayerScreen(
         }
     }
     val stopPlaybackAndExit = { exitPlayer(true, null) }
+    // The viewer chose to leave with the TV's own remote: a phone controlling
+    // the TV lets go first, so the screen they return to is not covered by
+    // the "Ready for <phone>" standby. A phone's Stop exits without this, and
+    // a Back during that exit's fade must not drop the phone either.
+    val leavePlayerOnTv = {
+        if (!exitRequested) siloCastReceiver.returnControlToTv()
+        stopPlaybackAndExit()
+    }
     val latestOnPlayOnDeckItem by rememberUpdatedState(onPlayOnDeckItem)
     val latestOnStaleCastLaunch by rememberUpdatedState(onStaleCastLaunch)
     // The phone's launch went stale just before this player registered. The
@@ -616,14 +689,20 @@ fun TvPlayerScreen(
         if (staleCastLaunch) latestOnStaleCastLaunch { exitPlayer(false) {} }
     }
     // A remote "stop"/"terminate" command tears the screen down like a Back press.
-    // An administrator's stop also says why, once: a 410 for the same stop
-    // arriving after the command finds the exit already under way.
+    // An administrator's stop, or the server's end of a session paused too
+    // long, also says why, once: a 410 for the same stop arriving after the
+    // command finds the exit already under way.
     LaunchedEffect(Unit) {
         viewModel.remoteStopRequests.collect { notice ->
             if (notice != null && !exitRequested) {
-                Toast.makeText(context, notice, Toast.LENGTH_LONG).show()
+                Toast.makeText(context, notice.text(context), Toast.LENGTH_LONG).show()
             }
             stopPlaybackAndExit()
+        }
+    }
+    LaunchedEffect(Unit) {
+        viewModel.closeOnPlaybackEnd.collect {
+            if (!exitRequested) stopPlaybackAndExit()
         }
     }
     val latestOnReturnToWatchPartyLobby by rememberUpdatedState(onReturnToWatchPartyLobby)
@@ -661,15 +740,26 @@ fun TvPlayerScreen(
         activeMarkerSkipTarget, canSeekInRoom, visibleIntroSkipState.isVisible,
         state.isLoading || state.error != null, qualityOfferVisible,
     )
-    val latestManualSkipTarget by rememberUpdatedState(manualSkipTarget)
+    // The recap and credits pill as displayed: behind the gates above, which
+    // also name its label.
+    val visibleSegmentSkipState = if (manualSkipTarget != null) segmentSkipState else IntroAutoSkipState.Hidden
+    // The lower-quality offer hides the pill; its timer freezes meanwhile, so
+    // the pill shows with the time it had once the offer goes.
+    DisposableEffect(viewModel, qualityOfferVisible) {
+        viewModel.onSegmentPillCoveredChanged(qualityOfferVisible)
+        onDispose { viewModel.onSegmentPillCoveredChanged(false) }
+    }
+    val latestSegmentSkipState by rememberUpdatedState(visibleSegmentSkipState)
+    val latestSegmentKind by rememberUpdatedState(manualSkipTarget?.kind)
     // The intro, recap and credits skip pills and Next Up outrank the
     // buffering pill: it hides (its timer frozen) while any of them shows.
     // As displayed: in a room the intro pill shows only to members who may
-    // seek, and the marker pill only when its own gates allow. The HUD shows
-    // no pill, so the buffering pill waits there the same way. Picture in
-    // picture is reported on its own below: an undo pill runs on unseen
-    // there. Leaving the player otherwise pauses or closes it.
-    val bufferingPillBlocked = visibleIntroSkipState.isVisible || manualSkipTarget != null ||
+    // seek, and the marker pill only when its own gates allow. A skip pill
+    // that returned with the controls counts too. The HUD shows no pill, so
+    // the buffering pill waits there the same way. Picture in picture is
+    // reported on its own below: an undo pill runs on unseen there. Leaving
+    // the player otherwise pauses or closes it.
+    val bufferingPillBlocked = visibleIntroSkipState.isVisible || visibleSegmentSkipState.isVisible ||
         state.showNextUp || state.hudOpen
     LaunchedEffect(bufferingPillBlocked) {
         viewModel.onOtherPillDisplayed(bufferingPillBlocked)
@@ -679,25 +769,22 @@ fun TvPlayerScreen(
     }
     val latestRoomSnapshot by rememberUpdatedState(roomSnapshot)
     val latestShowPartyPanel by rememberUpdatedState(showPartyPanel)
-    val latestShowQuickSubtitlePicker by rememberUpdatedState(showQuickSubtitlePicker)
     val selectTvSubtitle: (SubtitleIdentity) -> Unit = { identity ->
         subtitleFocusedStableId = tvSubtitleOptionStableId(identity)
         viewModel.selectSubtitleOption(identity)
     }
-    fun applyQuickSubtitlePickerExit(exit: TvQuickSubtitlePickerExit) {
-        val chrome = tvQuickSubtitlePickerChromeState(exit)
-        showQuickSubtitlePicker = chrome.pickerVisible
-        viewModel.setControlsVisible(chrome.controlsVisible)
-    }
+    val labelResources = tvLabelResources()
     val subtitlePresentation = buildTvSubtitleHudPresentation(
         options = buildTvSubtitleHudOptions(
             subtitleUrls = state.subtitleUrls,
             subtitleTracks = state.subtitleTracks,
+            resources = labelResources,
         ),
         committedIdentity = state.committedSubtitleIdentity,
         pendingIdentity = state.pendingSubtitleIdentity,
-        hudOpen = state.hudOpen || showQuickSubtitlePicker,
+        hudOpen = state.hudOpen,
         focusedStableId = subtitleFocusedStableId,
+        resources = labelResources,
         onSelect = selectTvSubtitle,
         onFocused = { stableId -> subtitleFocusedStableId = stableId },
     )
@@ -707,6 +794,62 @@ fun TvPlayerScreen(
             target = target,
             nonce = idleOverlayFocusRequest.nonce + 1,
         )
+    }
+
+    // Search and AI decide whether a title without subtitle tracks gets a
+    // Subtitles button, so they are read when the file is known, not only
+    // when that menu opens.
+    LaunchedEffect(state.mediaFileId) {
+        if (state.mediaFileId != null) viewModel.probeSubtitleCapabilities()
+    }
+
+    // The menu buttons beside the timeline. Audio is gated on the catalog,
+    // not on what this stream delivered: a transcode collapses the tracks to
+    // one. A Watch Party leaves the subtitle and audio menus as they are.
+    val canSearchSubtitles = state.mediaFileId != null && subtitleSearch.providerAvailable == true
+    val canMakeSubtitles = state.mediaFileId != null &&
+        (aiTranslate.status.enabled || aiTranslate.status.transcribeEnabled)
+    val audioDelayAvailable = audioOutputPath.allowsAudioDelay(
+        planClaimsPassthrough = state.playbackPlan?.claims?.audio?.passthrough,
+    )
+    val playerMenus = tvPlayerMenuControls(
+        audioTrackCount = (
+            state.fileVersions.firstOrNull { it.fileId == (state.selectedFileId ?: state.mediaFileId) }
+                ?: state.fileVersions.firstOrNull()
+            )?.audioTracks.orEmpty().size,
+        audioDelayAvailable = audioDelayAvailable,
+        hasSubtitleTracks = subtitlePresentation.rows.any { row -> row.identity != SubtitleIdentity.Off },
+        canFindSubtitles = canSearchSubtitles || canMakeSubtitles,
+    )
+    val latestPlayerMenus by rememberUpdatedState(playerMenus)
+
+    fun openPlayerMenu(menu: TvPlayerMenu) {
+        hudMenu = menu
+        playbackDetail = null
+        viewModel.openHUD()
+    }
+
+    // A track refresh or provider probe can take away the open menu's
+    // button; the menu goes with it (tvOS TVPlayerInfoHUD.needsDismissal).
+    LaunchedEffect(state.hudOpen, hudMenu, playerMenus) {
+        if (state.hudOpen && hudMenu != TvPlayerMenu.Info && hudMenu !in playerMenus) viewModel.closeHUD()
+    }
+
+    // A menu that closes onto the controls hands focus back to its button
+    // (tvOS TVPlayerControls).
+    var hudWasOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(state.hudOpen) {
+        if (state.hudOpen) {
+            hudWasOpen = true
+            return@LaunchedEffect
+        }
+        if (!hudWasOpen) return@LaunchedEffect
+        hudWasOpen = false
+        playbackDetail = null
+        val current = viewModel.uiState.value
+        if (!current.showControls || current.showNextUp) return@LaunchedEffect
+        val target = tvTransportTargetAfterMenu(menu = hudMenu, menus = latestPlayerMenus)
+        requestIdleOverlayFocus(target?.let { TvIdleOverlayFocusTarget.Button(it) } ?: TvIdleOverlayFocusTarget.Scrubber)
     }
 
     fun handleIntroPromptSelect(): Boolean {
@@ -720,7 +863,7 @@ fun TvPlayerScreen(
         if (watchParty != null) {
             if (!watchParty.canSeek()) return true
             val target = viewModel.onSelectIntroPrompt() ?: return false
-            watchParty.seek(target)
+            watchParty.seek(target, RoomTransportIntent.SkipIntro)
         } else {
             val soloTarget = viewModel.onSelectIntroPrompt() ?: return false
             viewModel.seekImmediate(soloTarget)
@@ -752,13 +895,10 @@ fun TvPlayerScreen(
         null -> viewModel.onBufferingSelectPrimary()
     }
 
-    // The pill takes its focus with it when it hides. Aim where the intro
+    // A pill takes its focus with it when it hides. Aim where the intro
     // pill's dismissal does: the scrubber with the controls up, otherwise the
     // player root, which must own focus while the overlay is hidden.
-    var bufferingPillHeldFocus by remember { mutableStateOf(false) }
-    LaunchedEffect(bufferingPill.isVisible) {
-        if (bufferingPill.isVisible || !bufferingPillHeldFocus) return@LaunchedEffect
-        bufferingPillHeldFocus = false
+    suspend fun refocusAfterPillHides() {
         if (viewModel.uiState.value.showControls) {
             requestIdleOverlayFocus(TvIdleOverlayFocusTarget.Scrubber)
         } else {
@@ -770,6 +910,31 @@ fun TvPlayerScreen(
             )
         }
     }
+    var bufferingPillHeldFocus by remember { mutableStateOf(false) }
+    LaunchedEffect(bufferingPill.isVisible) {
+        if (bufferingPill.isVisible || !bufferingPillHeldFocus) return@LaunchedEffect
+        bufferingPillHeldFocus = false
+        refocusAfterPillHides()
+    }
+    // The same for the skip pills: one that times out or leaves its range
+    // while focused would otherwise strand focus with the controls up, where
+    // Left/Right then do nothing (silo-android#926). Tracked per pill, since
+    // the intro pill can hand straight over to the recap or credits pill.
+    val refocusAfterSkipPillHides: suspend () -> Unit = {
+        // The HUD and Up Next replace the pills and own focus themselves.
+        val current = viewModel.uiState.value
+        if (!current.hudOpen && !current.showNextUp) refocusAfterPillHides()
+    }
+    // A timed pill that runs out with the controls up stays, untimed, and
+    // gives up its focus: the form change refocuses as hiding does.
+    val onIntroPillFocusChanged = rememberRefocusWhenPillChanges(
+        form = visibleIntroSkipState.pillForm,
+        refocus = refocusAfterSkipPillHides,
+    )
+    val onMarkerPillFocusChanged = rememberRefocusWhenPillChanges(
+        form = visibleSegmentSkipState.pillForm,
+        refocus = refocusAfterSkipPillHides,
+    )
     val onBufferingPillFocusChanged: (TvBufferingPillAction?) -> Unit = remember(viewModel) {
         { action ->
             bufferingPillFocusedAction = action
@@ -782,16 +947,22 @@ fun TvPlayerScreen(
         }
     }
 
-    fun handleManualMarkerSelect() {
+    // The recap or credits pill's Select, timed or returned: the same shape
+    // as the intro pill's, with permission checked before the range resolves.
+    fun handleSegmentPromptSelect(): Boolean {
         val current = viewModel.uiState.value
-        val target = markerSkipTarget(current.position, current.markerTimeline) ?: return
+        if (!latestSegmentSkipState.isVisible) return false
         if (watchParty != null) {
-            if (!watchParty.canSeek()) return
-            watchParty.seek(target.endSeconds)
+            if (!watchParty.canSeek()) return true
+            val target = viewModel.onSelectSegmentPrompt() ?: return false
+            val intent = if (latestSegmentKind == ManualMarkerKind.Recap) RoomTransportIntent.SkipRecap else RoomTransportIntent.Seek
+            watchParty.seek(target, intent)
         } else {
-            viewModel.seekImmediate(target.endSeconds)
+            val target = viewModel.onSelectSegmentPrompt() ?: return false
+            viewModel.seekImmediate(target)
         }
         if (current.showControls) requestIdleOverlayFocus(TvIdleOverlayFocusTarget.Scrubber)
+        return true
     }
 
     fun armQuickSkipCapture() {
@@ -860,6 +1031,16 @@ fun TvPlayerScreen(
         return true
     }
 
+    // The scrubber's tap skip, shared with the skip pills.
+    fun overlaySkip(direction: Int) {
+        if (!canSeekInRoom) return
+        performRelativeSeek(
+            if (direction < 0) -resolvedSkipBackMs() else resolvedSkipForwardMs(),
+            roomSnapshot,
+            revealControls = true,
+        )
+    }
+
     fun clearPendingCleanSeekPress() {
         cleanSeekHoldJob?.cancel()
         cleanSeekHoldJob = null
@@ -884,10 +1065,10 @@ fun TvPlayerScreen(
         if (cleanSeekRate != 0 || mediaController == null) return
         if (watchParty != null && !watchParty.canSeek()) {
             // Guests never seek: say so instead of scanning a preview nobody can commit.
+            val denied = org.siloserver.silo.watchtogether.RoomPlaybackNotice.Denied(RoomTransportIntent.Seek)
             viewModel.showPlayerMessage(
-                org.siloserver.silo.common.player.watchparty.watchPartyNoticeText(
-                    org.siloserver.silo.watchtogether.RoomPlaybackNotice.Denied(RoomTransportIntent.Seek),
-                ),
+                org.siloserver.silo.common.player.watchparty.watchPartyNoticeText(denied),
+                textRes = org.siloserver.silo.common.player.watchparty.watchPartyNoticeRes(denied),
             )
             return
         }
@@ -933,6 +1114,18 @@ fun TvPlayerScreen(
                 previous = cleanSeekRate
             }
         }
+    }
+
+    // Left/Right on a skip pill with the controls up (while they're hidden the
+    // remote bridge takes them first) seek as with the controls hidden: a tap
+    // skips by the seek interval, a hold starts the hold seek. Focus stays on
+    // the pill; if the seek takes it away, focus moves on with it.
+    fun handleSkipPillSeek(direction: Int, hold: Boolean) {
+        // The pill can outlive the picture (an error, a reload); there the
+        // remote does nothing, as in the bridge, rather than move the resume point.
+        val current = viewModel.uiState.value
+        if (current.streamUrl == null || current.isLoading || current.error != null || current.awaitingFirstFrame) return
+        if (hold) beginCleanPlaybackSeek(direction, latestRoomSnapshot) else overlaySkip(direction)
     }
 
     fun beginCleanSeekPress(direction: Int, allowsHold: Boolean) {
@@ -1044,6 +1237,24 @@ fun TvPlayerScreen(
         }
     }
 
+    // The last Back press a pill answered in the key bridge: [0] its downTime,
+    // [1] the eventTime of its latest key event the bridge saw, [2] 1 until
+    // the bridge sees it released. Where the system also delivers that press
+    // to the BackHandler below, the pill is already gone by then, so the
+    // handler has to recognise the press instead of acting on it again
+    // (hiding the controls or leaving). The handler runs on release, which
+    // can reach it before the bridge, so a press held past the window still
+    // counts while the bridge has not seen it end.
+    val pillAnsweredBackPress = remember { longArrayOf(-1L, -1L, 0L) }
+    fun consumePillAnsweredBackPress(): Boolean {
+        if (pillAnsweredBackPress[0] < 0) return false
+        val sinceLastEvent = SystemClock.uptimeMillis() - pillAnsweredBackPress[1]
+        val window = if (pillAnsweredBackPress[2] == 1L) PILL_BACK_PRESS_HELD_MS else PILL_BACK_PRESS_WINDOW_MS
+        if (sinceLastEvent > window) return false
+        pillAnsweredBackPress[0] = -1L
+        return true
+    }
+
     // More-specific overlays register their own BackHandlers later in the
     // composition and therefore run first. This screen callback owns the
     // remaining player-state ladder on Android 16, where KEYCODE_BACK is no
@@ -1051,10 +1262,11 @@ fun TvPlayerScreen(
     BackHandler {
         TvFocusLog.d {
             "player BackHandler hudOpen=${state.hudOpen} showControls=${state.showControls} " +
-                "scrubbing=${state.isScrubbing} quickSubs=$showQuickSubtitlePicker " +
+                "scrubbing=${state.isScrubbing} menu=$hudMenu detail=$playbackDetail " +
                 "cleanSeek=$cleanSeekRate paused=${state.isPaused}"
         }
         when {
+            consumePillAnsweredBackPress() -> Unit
             cleanSeekRate != 0 -> stopCleanPlaybackSeek()
             state.isScrubbing -> viewModel.cancelScrub()
             // Below the seek/scrub entries deliberately: a Back during a scrub
@@ -1062,18 +1274,27 @@ fun TvPlayerScreen(
             // the most transient thing on screen. Handled HERE and not only in
             // the legacy key bridge — on API 36 Back never reaches
             // dispatchKeyEvent, so a countdown Back would otherwise fall
-            // through to hiding the controls or exiting the player.
-            latestIntroSkipState.isVisible -> viewModel.onDismissIntroPrompt()
+            // through to hiding the controls or exiting the player. Only the
+            // timed pills take Back, and only while on screen: the HUD and Up
+            // Next do not compose them, and Back there belongs to them.
+            // Consumed whatever dismiss returns: where the key bridge also sees
+            // Back, it has already dismissed the pill by the time this runs,
+            // and the press must not fall through to an exit.
+            latestIntroSkipState.isTimed && !state.hudOpen && !state.showNextUp -> {
+                viewModel.onDismissIntroPrompt()
+            }
+            latestSegmentSkipState.isTimed && !state.hudOpen && !state.showNextUp -> {
+                viewModel.onDismissSegmentPrompt()
+            }
             // Same rank as the intro pill, while it is on screen (the HUD and
             // Up Next do not compose it). Falls through when the pill went
             // away first and did not consume the press.
             bufferingPill.isVisible && !state.hudOpen && !state.showNextUp &&
                 viewModel.onBufferingBack() -> Unit
             lowerQuality != null && !state.showControls -> qualityOffer.dismissed = true
-            showQuickSubtitlePicker -> showQuickSubtitlePicker = false
             // On the Up-Next overlay, Back exits the player (matches tvOS, where
             // the Up-Next "Back" button dismisses the whole player).
-            state.showNextUp -> stopPlaybackAndExit()
+            state.showNextUp -> leavePlayerOnTv()
             state.hudOpen -> viewModel.closeHUD()
             showPartyPanel -> showPartyPanel = false
             // While PLAYING, Back steps controls -> hidden before exiting.
@@ -1085,7 +1306,7 @@ fun TvPlayerScreen(
             // player (Leave, and for the host Stop and End). Never an exit.
             watchParty != null -> showPartyPanel = true
             else -> {
-                stopPlaybackAndExit()
+                leavePlayerOnTv()
             }
         }
     }
@@ -1101,11 +1322,21 @@ fun TvPlayerScreen(
                 TvFocusLog.d {
                     "player bridge BACK action=${event.action} hudOpen=${playerState.hudOpen} " +
                         "showControls=${playerState.showControls} paused=${playerState.isPaused} " +
-                        "quickSubs=$latestShowQuickSubtitlePicker cleanSeek=$cleanSeekRate"
+                        "cleanSeek=$cleanSeekRate"
                 }
                 if (event.downTime == pillBackDownTime) {
+                    if (event.downTime == pillAnsweredBackPress[0]) {
+                        pillAnsweredBackPress[1] = event.eventTime
+                        if (event.action == KeyEvent.ACTION_UP) pillAnsweredBackPress[2] = 0L
+                    }
                     if (event.action == KeyEvent.ACTION_UP) pillBackDownTime = -1L
                     return@handler true
+                }
+                // A new press: the mark a pill left for the BackHandler is
+                // stale. Where the bridge consumed that press whole, the
+                // BackHandler never cleared it, and it would swallow this one.
+                if (event.action == KeyEvent.ACTION_DOWN && event.downTime != pillAnsweredBackPress[0]) {
+                    pillAnsweredBackPress[0] = -1L
                 }
             }
             // Stop leaves the player from every state, overlays and loading
@@ -1115,8 +1346,16 @@ fun TvPlayerScreen(
             // would desync the room.
             if (event.keyCode == KeyEvent.KEYCODE_MEDIA_STOP) {
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                    if (watchParty != null) showPartyPanel = true else stopPlaybackAndExit()
+                    if (watchParty != null) showPartyPanel = true else leavePlayerOnTv()
                 }
+                return@handler true
+            }
+            // Drop HDMI Pause before it can reveal controls on its way to the session.
+            if (DisplayModeSwitchGuard.shouldIgnorePauseKey(
+                    event = event,
+                    isPlaying = activePlayerHolder.player.value?.isPlaying == true,
+                )
+            ) {
                 return@handler true
             }
             // Until the item's first frame there are no controls to drive, so
@@ -1229,10 +1468,11 @@ fun TvPlayerScreen(
                 // With the transport overlay or Up Next on screen, Left/Right
                 // belong to Compose focus navigation, not seeking.
                 dpadHorizontalSeek = !playerState.showControls && !playerState.showNextUp,
-                // Same condition, different job: Down opens the HUD only from
+                // Same condition, different job: Down opens Info only from
                 // clean playback. The HUD-open and modal cases never reach the
                 // dispatch below — the guard beneath this call returns first.
-                dpadDownOpensHud = !playerState.showControls && !playerState.showNextUp,
+                dpadDownOpensInfo = !playerState.showControls && !playerState.showNextUp,
+                metaState = event.metaState,
             )
             // Apple parity (TVPlayerControls.rearmAutoHideOnFocusMove): any key
             // activity while the overlay is up re-arms the 5s auto-hide so the
@@ -1241,8 +1481,7 @@ fun TvPlayerScreen(
             if (event.action == KeyEvent.ACTION_DOWN && playerState.showControls) {
                 viewModel.setControlsVisible(true)
             }
-            if (latestShowQuickSubtitlePicker ||
-                playerState.hudOpen || latestShowPartyPanel ||
+            if (playerState.hudOpen || latestShowPartyPanel ||
                 // The Up-Next overlay is a focus-trapping Compose surface that
                 // owns its own remote input (Play Now / Keep Watching / Back) —
                 // don't let the transport bridge toggle play/pause underneath it.
@@ -1263,13 +1502,19 @@ fun TvPlayerScreen(
                 return@handler false
             }
 
-            // Back takes the pill down and resolves the intro. Consumed so the
-            // press cannot also exit playback; afterwards no pill is showing,
-            // so a second Back behaves normally. Mirrors the BackHandler
-            // ladder's priority: a scrub or clean seek owns Back first, so the
-            // pill must not swallow it here on older Android and leave the
-            // scrub running.
-            if (latestIntroSkipState.isVisible &&
+            // Back takes a timed skip pill down and resolves its range.
+            // Consumed so the press cannot also hide the controls or exit
+            // playback; afterwards no timed pill is showing, so a second Back
+            // behaves normally. The pill that returned with the controls does
+            // not take Back. Mirrors the BackHandler ladder's priority: a scrub
+            // or clean seek owns Back first, so the pill must not swallow it
+            // here on older Android and leave the scrub running.
+            val timedSkipPillDismiss: (() -> Boolean)? = when {
+                latestIntroSkipState.isTimed -> viewModel::onDismissIntroPrompt
+                latestSegmentSkipState.isTimed -> viewModel::onDismissSegmentPrompt
+                else -> null
+            }
+            if (timedSkipPillDismiss != null &&
                 event.keyCode == KeyEvent.KEYCODE_BACK &&
                 cleanSeekRate == 0 &&
                 !state.isScrubbing
@@ -1278,8 +1523,11 @@ fun TvPlayerScreen(
                 // activity's back dispatcher. The latch keeps the UP once the
                 // pill has gone.
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                    viewModel.onDismissIntroPrompt()
+                    timedSkipPillDismiss()
                     pillBackDownTime = event.downTime
+                    pillAnsweredBackPress[0] = event.downTime
+                    pillAnsweredBackPress[1] = event.eventTime
+                    pillAnsweredBackPress[2] = 1L
                 }
                 return@handler true
             }
@@ -1297,6 +1545,9 @@ fun TvPlayerScreen(
                 if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return@handler true
                 if (viewModel.onBufferingBack()) {
                     pillBackDownTime = event.downTime
+                    pillAnsweredBackPress[0] = event.downTime
+                    pillAnsweredBackPress[1] = event.eventTime
+                    pillAnsweredBackPress[2] = 1L
                     return@handler true
                 }
             }
@@ -1324,7 +1575,7 @@ fun TvPlayerScreen(
 
             if (event.action == KeyEvent.ACTION_DOWN &&
                 event.repeatCount == 0 &&
-                latestIntroSkipState.isVisible &&
+                latestIntroSkipState.isTimed &&
                 // Only while the transport overlay is hidden: with controls up
                 // a focused button owns Select — hijacking it here made every
                 // OK press skip the intro for the whole intro window.
@@ -1338,12 +1589,17 @@ fun TvPlayerScreen(
                 return@handler handleIntroPromptSelect()
             }
 
-            if (latestManualSkipTarget != null && !playerState.showControls &&
+            // The recap and credits pill takes root Select only while its timer
+            // runs. After it, OK is normal Select again: it shows the controls
+            // (the unmapped-key branch below) and skips nothing. A press that
+            // lands as the timer runs out, before the screen has recomposed,
+            // finds no pill to act on and falls through to that branch too.
+            if (latestSegmentSkipState.isTimed && !playerState.showControls &&
                 !playerState.isScrubbing && cleanSeekRate == 0 &&
                 event.keyCode in setOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)
             ) {
-                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) handleManualMarkerSelect()
-                return@handler true
+                val initialPress = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
+                if (!initialPress || handleSegmentPromptSelect()) return@handler true
             }
 
             // The buffering pill, below the segment-skip pills that outrank
@@ -1375,7 +1631,7 @@ fun TvPlayerScreen(
                     -> {
                         if (event.action == KeyEvent.ACTION_DOWN) {
                             qualityOffer.dismissed = true
-                            switchTvPlaybackQuality(viewModel, watchParty, offeredQuality.id)
+                            switchTvPlaybackQuality(viewModel, watchParty, offeredQuality.id, roomOffer = true)
                         }
                         return@handler true
                     }
@@ -1397,7 +1653,6 @@ fun TvPlayerScreen(
                 !playerState.isPaused &&
                 !playerState.hudOpen &&
                 !playerState.showNextUp &&
-                !latestShowQuickSubtitlePicker &&
                 !latestShowPartyPanel
             ) {
                 if (event.action == KeyEvent.ACTION_UP) {
@@ -1426,25 +1681,25 @@ fun TvPlayerScreen(
                     true
                 }
                 TvPlayerRemoteKeyAction.FocusTransport -> {
-                    viewModel.setControlsVisible(true)
-                    requestIdleOverlayFocus(TvIdleOverlayFocusTarget.Transport)
+                    // Down moves focus down to the transport row. On the row
+                    // there is nothing below, so focus stays where it is:
+                    // Info opens with Down only while the controls are hidden.
+                    if (!playerState.showControls || !transportRowHasFocus) {
+                        viewModel.setControlsVisible(true)
+                        requestIdleOverlayFocus(TvIdleOverlayFocusTarget.Transport)
+                    }
                     true
                 }
                 TvPlayerRemoteKeyAction.SkipBack ->
                     performRelativeSeek(-resolvedSkipBackMs(), latestRoomSnapshot, revealControls = true)
                 TvPlayerRemoteKeyAction.SkipForward ->
                     performRelativeSeek(resolvedSkipForwardMs(), latestRoomSnapshot, revealControls = true)
-                TvPlayerRemoteKeyAction.OpenSettingsHud -> {
-                    requestedHudTab = HudTab.Video
-                    viewModel.openHUD()
+                TvPlayerRemoteKeyAction.OpenPlaybackMenu -> {
+                    openPlayerMenu(TvPlayerMenu.Playback)
                     true
                 }
-                TvPlayerRemoteKeyAction.OpenPlaybackHud -> {
-                    requestedHudTab = preferredPlaybackHudTab(
-                        hasAudioTracks = playerState.audioTracks.isNotEmpty(),
-                        hasSubtitleTracks = playerState.subtitleTracks.isNotEmpty(),
-                    )
-                    viewModel.openHUD()
+                TvPlayerRemoteKeyAction.OpenInfo -> {
+                    openPlayerMenu(TvPlayerMenu.Info)
                     true
                 }
                 // Handled above, before the overlay and loading guards.
@@ -1466,7 +1721,7 @@ fun TvPlayerScreen(
                 }
             }
         }
-        TvPlayerRemoteKeyBridge.install(handler)
+        TvPlayerRemoteKeyBridge.install(handler, inWatchParty = watchParty != null)
         onDispose { TvPlayerRemoteKeyBridge.clear(handler) }
     }
 
@@ -1478,7 +1733,10 @@ fun TvPlayerScreen(
     // they were equally silent.
     LaunchedEffect(state.subtitleFailureId) {
         val message = state.subtitleFailureMessage ?: return@LaunchedEffect
-        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        // A catalog string a shared producer named, only while it still belongs to this message.
+        val text = state.subtitleFailureRes?.takeIf { it.message == message }?.let { context.getString(it.res) }
+            ?: context.resources.tvPlayerMessage(message)
+        Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
         viewModel.onSubtitleFailureShown(state.subtitleFailureId)
     }
 
@@ -1487,6 +1745,9 @@ fun TvPlayerScreen(
     // reports them. Also re-runs when the user flips the HDR toggle in the
     // HUD so the new preference takes effect on the already-mounted player
     // (A.3d-hdr).
+    // A speed other than 1x plays only on decoded, untunneled audio (see
+    // PlaybackSpeedAudioPolicy). A party ignores the saved speed.
+    val decodedAudioForSpeed = watchParty == null && PlaybackSpeedAudioPolicy.needsDecodedAudio(playbackSpeed)
     LaunchedEffect(
         mediaController,
         videoBackend,
@@ -1496,6 +1757,7 @@ fun TvPlayerScreen(
         hdrEnabled,
         dolbyVisionEnabled,
         displayHdr,
+        decodedAudioForSpeed,
     ) {
         val backend = videoBackend ?: return@LaunchedEffect
         // Let the audio route settle before asking media3 to reselect.
@@ -1513,8 +1775,22 @@ fun TvPlayerScreen(
         // report, so route churn coalesces into a single application once the
         // reports stop. Only capability *changes* wait; the first application
         // for a backend still runs immediately, because startup track selection
-        // must not be deferred.
-        if (trackPresetsApplied) delay(TrackSelectionSettleMs)
+        // must not be deferred. A speed change moves no route, so it applies
+        // at once unless a settle is already under way.
+        delay(
+            presetsSettle.waitMs(
+                routeInputs = listOf(
+                    mediaController,
+                    audioCaps,
+                    state.preferredAudioLanguage,
+                    state.preferredTextLanguage,
+                    hdrEnabled,
+                    dolbyVisionEnabled,
+                    displayHdr,
+                ),
+                applied = trackPresetsApplied,
+            ),
+        )
         // With Dolby Vision off, drop DV profiles (except 5 — no watchable
         // base layer) so the DV MIME preference is not added and multi-track
         // content selects the HEVC/HDR10 variant. DolbyVisionPolicy is the
@@ -1535,9 +1811,11 @@ fun TvPlayerScreen(
                 preferredAudioLanguage = state.preferredAudioLanguage,
                 preferredTextLanguage = state.preferredTextLanguage,
                 hdrEnabled = hdrEnabled,
+                decodedAudioForSpeed = decodedAudioForSpeed,
             )
         ) {
             trackPresetsApplied = true
+            presetsDecodedAudioForSpeed = decodedAudioForSpeed
         }
     }
 
@@ -1619,29 +1897,22 @@ fun TvPlayerScreen(
         }
     }
 
-    // Preflight listener — falls back to a transcoded stream if the selected
-    // Tracks can't be direct-played (DV P7, TrueHD without passthrough, …).
-    // The preflight listener is keyed on the controller and outlives engine
-    // swaps; read the service player at error time, not at registration.
-    val latestServicePlayerForErrors = rememberUpdatedState(sessionPlayer)
-    DisposableEffect(mediaController) {
-        val controller = mediaController
-        if (controller == null) {
+    // MediaController's callbacks have no media identity and arrive over async
+    // Binder IPC after mount switches. Route first-frame, track preflight, and
+    // player errors through the in-process ExoPlayer AnalyticsListener so each
+    // callback carries the immutable mount token of the item that produced it.
+    DisposableEffect(sessionPlayer) {
+        val player = sessionPlayer as? ExoPlayer
+        if (player == null) {
             onDispose { }
         } else {
             val preflight = PlaybackPreflightListener(
                 detector = capabilityDetector,
-                onUnsupported = { verdict ->
-                    mountedTransportNonce?.let { mountNonce ->
-                        viewModel.onUnsupportedPlayback(verdict, mountNonce)
-                    }
+                isCurrentMount = { mountToken ->
+                    mountToken == viewModel.uiState.value.transportMountNonce
                 },
-                onError = { error ->
-                    viewModel.onPlayerError(
-                        error,
-                        servicePlayer = latestServicePlayerForErrors.value,
-                        transportMountNonce = mountedTransportNonce,
-                    )
+                onUnsupportedForMount = { verdict, mountToken ->
+                    viewModel.onUnsupportedPlayback(verdict, mountToken)
                 },
                 forceHdrPassthrough = { viewModel.forceHdrPassthrough.value },
                 plannedRoute = {
@@ -1653,20 +1924,57 @@ fun TvPlayerScreen(
                     )
                 },
             )
-            controller.addListener(preflight)
-            onDispose { controller.removeListener(preflight) }
-        }
-    }
+            val listener = object : VideoPlaybackAnalyticsListener {
+                override fun onTracksChanged(
+                    eventTime: AnalyticsListener.EventTime,
+                    tracks: Tracks,
+                ) {
+                    val mountToken = eventTime.videoMountToken() ?: return
+                    preflight.onTracksForMount(mountToken, tracks)
+                }
 
-    // MediaController's first-frame callback has no media identity. Read the
-    // immutable mount token from the ExoPlayer analytics event instead so a
-    // queued predecessor callback cannot complete the successor transition.
-    DisposableEffect(sessionPlayer) {
-        val player = sessionPlayer as? ExoPlayer
-        if (player == null) {
-            onDispose { }
-        } else {
-            val listener = object : AnalyticsListener {
+                override fun onPlayerError(
+                    eventTime: AnalyticsListener.EventTime,
+                    error: PlaybackException,
+                ) {
+                    fun hasStartupTransformStuckEvidence(mountNonce: Long): Boolean {
+                        val live = viewModel.uiState.value
+                        val mountKey = live.sessionId?.let { sessionId ->
+                            mountedPlaybackKey(sessionId, live.streamUrl, live.playbackPlan, mountNonce)
+                        }
+                        return mountKey != null &&
+                            startupStallDetector.hasClientTransformStartupStuckEvidence(
+                                sessionKey = mountKey,
+                                nowMs = SystemClock.elapsedRealtime(),
+                            )
+                    }
+                    when (val attribution = eventTime.playerErrorMountAttribution(error)) {
+                        is PlayerErrorMountAttribution.Attributed -> {
+                            viewModel.onPlayerError(
+                                error,
+                                servicePlayer = player,
+                                transportMountNonce = attribution.mountToken,
+                                videoTransformStuckAtStartup = hasStartupTransformStuckEvidence(attribution.mountToken),
+                            )
+                        }
+                        PlayerErrorMountAttribution.Unattributed -> {
+                            if (!exitRequested && mountedTransportNonce != null) {
+                                viewModel.onPlayerError(
+                                    error,
+                                    servicePlayer = player,
+                                    transportMountNonce = null,
+                                    videoTransformStuckAtStartup = hasStartupTransformStuckEvidence(
+                                        viewModel.uiState.value.transportMountNonce,
+                                    ),
+                                )
+                            }
+                        }
+                        PlayerErrorMountAttribution.StaleEvictedPeriod,
+                        PlayerErrorMountAttribution.ForeignMediaItem,
+                        -> Unit
+                    }
+                }
+
                 override fun onRenderedFirstFrame(
                     eventTime: AnalyticsListener.EventTime,
                     output: Any,
@@ -1677,7 +1985,7 @@ fun TvPlayerScreen(
                     pictureShown = true
                     startupStallDetector.onFirstFrameRendered()
                     postResumeStallDetector.onFirstFrameRendered()
-                    viewModel.onFirstVideoFrameRendered(mountToken)
+                    viewModel.onFirstVideoFrameRendered(mountToken, player.renderedVideoFrames())
                 }
 
                 // Audio renders no frame, so a mount with audio and no video
@@ -1714,7 +2022,17 @@ fun TvPlayerScreen(
             onDispose { }
         } else {
             val listener = object : Player.Listener {
+                private fun currentMountKey(): String? {
+                    val live = viewModel.uiState.value
+                    return live.sessionId?.let { sessionId ->
+                        mountedPlaybackKey(sessionId, live.streamUrl, live.playbackPlan, live.transportMountNonce)
+                    }
+                }
+
                 override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    if (!playWhenReady) {
+                        currentMountKey()?.let(postResumeStallDetector::onPauseOrSuppression)
+                    }
                     val provenance = playWhenReadyReconciliationGate
                         .onPlayWhenReadyChanged(playWhenReady, reason)
                     provenance.followUpProgrammaticValue?.let { controller.playWhenReady = it }
@@ -1747,6 +2065,9 @@ fun TvPlayerScreen(
                 }
 
                 override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+                    if (playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                        currentMountKey()?.let(postResumeStallDetector::onPauseOrSuppression)
+                    }
                     watchParty?.sample(controller)
                 }
 
@@ -1772,19 +2093,13 @@ fun TvPlayerScreen(
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     watchParty?.sample(controller)
                     viewModel.onPlayingChanged(isPlaying)
-                    val live = viewModel.uiState.value
-                    val key = live.sessionId?.let { sessionId ->
-                        mountedPlaybackKey(sessionId, live.streamUrl, live.playbackPlan, live.transportMountNonce)
-                    }
-                    if (key != null) {
-                        val rendered = (activePlayerHolder.player.value as? androidx.media3.exoplayer.ExoPlayer)
-                            ?.videoDecoderCounters?.renderedOutputBufferCount
+                    currentMountKey()?.let { key ->
                         postResumeStallDetector.onIsPlayingChanged(
                             sessionKey = key,
                             isPlaying = isPlaying,
-                            nowMs = SystemClock.elapsedRealtime(),
-                            currentPositionMs = controller.currentPosition.coerceAtLeast(0L),
-                            renderedOutputBufferCount = rendered,
+                            playWhenReady = controller.playWhenReady,
+                            isSuppressed = controller.playbackSuppressionReason !=
+                                Player.PLAYBACK_SUPPRESSION_REASON_NONE,
                         )
                     }
                 }
@@ -1804,7 +2119,7 @@ fun TvPlayerScreen(
                     // that teardown signal so the Up-Next surface does not
                     // briefly flash over the leaving player.
                     if (playbackState == Player.STATE_ENDED && !exitRequested) {
-                        viewModel.onApproachingEnd(videoEnded = true)
+                        viewModel.onApproachingEnd(videoEnded = true, servicePlayer = sessionPlayer)
                     }
                 }
                 override fun onTracksChanged(tracks: Tracks) {
@@ -1869,8 +2184,10 @@ fun TvPlayerScreen(
         val streamUrl = state.streamUrl ?: return@LaunchedEffect
         val sessionKey = mountedPlaybackKey(sessionId, streamUrl, state.playbackPlan, state.transportMountNonce)
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            postResumeStallDetector.onSamplingStarted(sessionKey)
             while (isActive) {
-                val decoderCounters = (sessionPlayer as? androidx.media3.exoplayer.ExoPlayer)?.videoDecoderCounters
+                val decoderCounters = (sessionPlayer as? androidx.media3.exoplayer.ExoPlayer)
+                    ?.updatedVideoDecoderCounters()
                 // Buffered-position growth is the adapter's evidence that data
                 // is still arriving.
                 viewModel.bufferingQualityAdapter.sampleBuffer(
@@ -1911,7 +2228,7 @@ fun TvPlayerScreen(
                         startupStallDetector.onStallHandedOff(SystemClock.elapsedRealtime())
                     } else {
                         Log.i(TAG, "Startup stall fallback: $reason")
-                        viewModel.onUnsupportedPlayback(reason, state.transportMountNonce)
+                        viewModel.onUnsupportedPlayback(reason, state.transportMountNonce, sessionPlayer)
                         return@repeatOnLifecycle
                     }
                 }
@@ -1934,6 +2251,7 @@ fun TvPlayerScreen(
                     currentPositionMs = controller.currentPosition.coerceAtLeast(0L),
                     durationMs = controller.duration.coerceAtLeast(0L),
                     renderedOutputBufferCount = decoderCounters?.renderedOutputBufferCount,
+                    decoderCountersToken = decoderCounters,
                 )) {
                     PostResumeVideoStallDetector.Signal.SeekBack -> {
                         val target = (controller.currentPosition - PostResumeVideoStallDetector.SEEK_BACK_MS)
@@ -1951,9 +2269,11 @@ fun TvPlayerScreen(
                         val position = controller.currentPosition.coerceAtLeast(0L)
                         val resume = controller.playWhenReady
                         controller.stop()
-                        controller.prepare()
+                        playerViewRef?.player = null
+                        surfaceRecoveryGeneration++
                         watchParty?.recordIssuedSeek(position)
                         controller.seekTo(position)
+                        controller.prepare()
                         if (resume) controller.play()
                         viewModel.onRuntimeCorrection(
                             "runtime_correction_applied",
@@ -2042,6 +2362,7 @@ fun TvPlayerScreen(
             activeClaims = plan?.activeOriginalHttpClaims().orEmpty(),
             // Watch Party playback stays on the saved address.
             allowsLocalRoute = roomId.isNullOrBlank(),
+            plannedBitrateBps = plannedProgressiveBitrateBps(plan, delivery),
         )
         state.sessionId?.let { sessionId ->
             PlaybackRuntimeCorrectionMetrics.reset()
@@ -2070,7 +2391,7 @@ fun TvPlayerScreen(
     // initial prepare effect above remains the only session-start path.
     LaunchedEffect(videoBackend, state.subtitleRefreshNonce) {
         if (exitRequested) return@LaunchedEffect
-        if (state.subtitleRefreshNonce == 0) return@LaunchedEffect
+        if (state.subtitleRefreshNonce == 0 || viewModel.uiState.value.error == TvPlayerErrors.DAMAGED_VIDEO) return@LaunchedEffect
         val backend = videoBackend ?: return@LaunchedEffect
         val url = state.streamUrl ?: return@LaunchedEffect
         val method = state.playMethod ?: return@LaunchedEffect
@@ -2113,10 +2434,12 @@ fun TvPlayerScreen(
             activeClaims = plan?.activeOriginalHttpClaims().orEmpty(),
             // Watch Party playback stays on the saved address.
             allowsLocalRoute = roomId.isNullOrBlank(),
+            plannedBitrateBps = plannedProgressiveBitrateBps(plan, delivery),
         )
         // The same plan, remounted: its coming wait is a reload, not a stall.
         viewModel.bufferingQualityAdapter.markReload()
         backend.refresh(mediaSpec)
+        viewModel.onSubtitleMediaRefreshed()
         viewModel.onSubtitleCuesMounted(state.subtitleCueRevisions)
     }
 
@@ -2130,6 +2453,7 @@ fun TvPlayerScreen(
         isPaused = state.isPaused,
         playWhenReadyReconciliationGate = playWhenReadyReconciliationGate,
         playbackSpeed = playbackSpeed,
+        decodedAudioPresetsApplied = decodedAudioForSpeed && presetsDecodedAudioForSpeed,
     )
 
     // Apply user subtitle styling whenever the PlayerView mounts or the
@@ -2140,6 +2464,7 @@ fun TvPlayerScreen(
     LaunchedEffect(
         playerViewRef,
         subtitleAppearance,
+        subtitleBrightness,
         sessionPlayer,
         state.videoFillMode,
         state.subtitleTracks.firstOrNull { it.isSelected }?.index,
@@ -2152,27 +2477,30 @@ fun TvPlayerScreen(
             bottomFraction = (state.playbackPlan?.source?.letterboxBottomFraction ?: 0.0).toFloat(),
         )
         subtitleManager.titleSafeFraction = 0.05f
-        subtitleManager.applyAppearance(pv, subtitleAppearance)
+        subtitleManager.applyAppearance(pv, subtitleAppearance, subtitleBrightness)
     }
 
     // While the controls are up the cue rises above them (they reach ~207dp
-    // up the screen) instead of landing on the title and scrubber; while the
-    // options panel is open the cue is hidden, so nothing reads through it.
+    // up the screen) instead of landing on the title and scrubber; while a
+    // player menu is open the cue is hidden, so nothing reads through it or
+    // peeks past the menu's edge.
     val subtitleDensity = androidx.compose.ui.platform.LocalDensity.current
     val controlsCoverCues = state.showControls && !state.hudOpen && !state.showNextUp
     val cueReachPx = if (controlsCoverCues) with(subtitleDensity) { 216.dp.roundToPx() } else 0
     val latestCueReachPx by rememberUpdatedState(cueReachPx)
-    LaunchedEffect(playerViewRef, cueReachPx, state.hudOpen) {
+    val hideCues = state.hudOpen
+    LaunchedEffect(playerViewRef, cueReachPx, hideCues) {
         val subtitleView = playerViewRef?.subtitleView ?: return@LaunchedEffect
-        subtitleView.visibility = if (state.hudOpen) android.view.View.INVISIBLE else android.view.View.VISIBLE
-        liftSubtitlesClearOfControls(subtitleView, cueReachPx)
+        subtitleView.visibility = if (hideCues) android.view.View.INVISIBLE else android.view.View.VISIBLE
+        liftSubtitlesClearOfControls(subtitleManager, subtitleView, cueReachPx)
     }
     // The subtitle manager resizes and moves the canvas on its own (video
-    // size, aspect, letterbox), so re-lift after each layout too.
+    // size, aspect, letterbox), and attaches a new ASS overlay for a new
+    // player, so re-lift after each layout too.
     DisposableEffect(playerViewRef) {
         val subtitleView = playerViewRef?.subtitleView ?: return@DisposableEffect onDispose { }
-        val listener = android.view.View.OnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
-            view.post { liftSubtitlesClearOfControls(view, latestCueReachPx) }
+        val listener = android.view.View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            subtitleView.post { liftSubtitlesClearOfControls(subtitleManager, subtitleView, latestCueReachPx) }
         }
         subtitleView.addOnLayoutChangeListener(listener)
         onDispose { subtitleView.removeOnLayoutChangeListener(listener) }
@@ -2299,77 +2627,85 @@ fun TvPlayerScreen(
     ) {
         when {
             state.error != null -> TvErrorScreen(
-                message = state.error!!,
+                message = tvPlayerErrorText(state.error!!, state.errorRes),
                 // Server-unreachable: Retry re-probes then reloads, and Try Anyway
                 // bypasses the gate (issue #33). Other errors keep the plain retry.
                 onRetry = {
                     if (state.serverUnreachable) viewModel.retryServerReachability()
                     else viewModel.retry()
                 },
-                secondaryActionLabel = "Try Anyway".takeIf { state.serverUnreachable },
+                secondaryActionLabel = stringResource(CommonR.string.player_tryAnyway).takeIf { state.serverUnreachable },
                 onSecondaryAction = { viewModel.playIgnoringServerReachability() }
                     .takeIf { state.serverUnreachable },
             )
             state.streamUrl != null -> {
                 val controller = mediaController
                 if (controller != null) {
-                    AndroidView(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .videoPlayerViewport(
-                                nextUpVideoBounds.takeIf { state.showNextUp && !isInPictureInPictureMode },
-                                playerRootBounds,
-                            )
-                            .onGloballyPositioned { coordinates ->
-                                val bounds = coordinates.boundsInWindow()
-                                val next = Rect(
-                                    bounds.left.roundToInt(),
-                                    bounds.top.roundToInt(),
-                                    bounds.right.roundToInt(),
-                                    bounds.bottom.roundToInt(),
+                    key(surfaceRecoveryGeneration) {
+                        AndroidView(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .videoPlayerViewport(
+                                    nextUpVideoBounds.takeIf { state.showNextUp && !isInPictureInPictureMode },
+                                    playerRootBounds,
                                 )
-                                if (pictureInPictureSourceRect != next) {
-                                    pictureInPictureSourceRect = next
+                                .onGloballyPositioned { coordinates ->
+                                    val bounds = coordinates.boundsInWindow()
+                                    val next = Rect(
+                                        bounds.left.roundToInt(),
+                                        bounds.top.roundToInt(),
+                                        bounds.right.roundToInt(),
+                                        bounds.bottom.roundToInt(),
+                                    )
+                                    if (pictureInPictureSourceRect != next) {
+                                        pictureInPictureSourceRect = next
+                                    }
+                                },
+                            factory = { ctx ->
+                                val parent = FrameLayout(ctx)
+                                (LayoutInflater.from(ctx).inflate(
+                                    R.layout.tv_player_view,
+                                    parent,
+                                    false,
+                                ) as PlayerView).apply {
+                                    useController = false
+                                    // Cover Media3's item reset with the outgoing
+                                    // frame until the in-place successor renders.
+                                    setKeepContentOnPlayerReset(true)
+                                    isFocusable = false
+                                    isFocusableInTouchMode = false
+                                    descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                                    // Buffering is surfaced by our own "Buffering"
+                                    // capsule, not PlayerView's centered spinner.
+                                    // Enabling both draws two indicators at once.
+                                    setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                                    // Capture the inflated view so the subtitle
+                                    // appearance LaunchedEffect can target it.
+                                    playerViewRef = this
                                 }
                             },
-                        factory = { ctx ->
-                            val parent = FrameLayout(ctx)
-                            (LayoutInflater.from(ctx).inflate(
-                                R.layout.tv_player_view,
-                                parent,
-                                false,
-                            ) as PlayerView).apply {
-                                useController = false
-                                // Cover Media3's item reset with the outgoing
-                                // frame until the in-place successor renders.
-                                setKeepContentOnPlayerReset(true)
-                                isFocusable = false
-                                isFocusableInTouchMode = false
-                                descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-                                // Buffering is surfaced by our own "Buffering"
-                                // capsule, not PlayerView's centered spinner.
-                                // Enabling both draws two indicators at once.
-                                setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
-                                // Capture the inflated view so the subtitle
-                                // appearance LaunchedEffect can target it.
-                                playerViewRef = this
-                            }
-                        },
-                        update = { view ->
-                            // Bind the surface to the real session player (re-binds
-                            // when sessionPlayer changes on engine swap); transport
-                            // still flows through the MediaController.
-                            view.player = sessionPlayer
-                            applyPlayerViewVideoFillMode(view, if (state.showNextUp) VideoFillMode.Fit else state.videoFillMode)
-                            subtitleManager.syncSubtitleVideoBounds(view)
-                        },
-                    )
+                            update = { view ->
+                                // Bind the surface to the real session player (re-binds
+                                // when sessionPlayer changes on engine swap); transport
+                                // still flows through the MediaController.
+                                view.player = sessionPlayer
+                                applyPlayerViewVideoFillMode(view, if (state.showNextUp) VideoFillMode.Fit else state.videoFillMode)
+                                subtitleManager.syncSubtitleVideoBounds(view)
+                            },
+                            onRelease = { view ->
+                                view.player = null
+                                if (playerViewRef === view) playerViewRef = null
+                            },
+                        )
+                    }
                 }
 
                 // The first load shows only the spinner; the controls arrive
-                // with the item's first frame.
+                // with the item's first frame. A player menu opens above the
+                // timeline, so the controls stay under it, out of focus; only
+                // Info, at the top of the screen, hides them.
                 if (!isInPictureInPictureMode && state.showControls && cleanSeekRate == 0 &&
-                    !state.hudOpen && !state.showNextUp && !state.awaitingFirstFrame
+                    !state.showNextUp && !state.awaitingFirstFrame
                 ) {
                     // In a room, transport authority gates what the local
                     // member may drive: a guest who can't seek gets a disabled
@@ -2383,10 +2719,11 @@ fun TvPlayerScreen(
                     TvPlayerIdleOverlay(
                         title = state.title,
                         eyebrow = tvPlayerEyebrow(state),
-                        subtitlesValue = subtitlePresentation.rows
-                            .firstOrNull { row -> row.checked }
-                            ?.let { row -> tvSubtitleRowParts(row.label).title }
-                            ?: "Off",
+                        menus = playerMenus,
+                        openMenu = hudMenu.takeIf { state.hudOpen },
+                        playbackDetail = playbackDetail,
+                        onOpenMenu = { menu -> openPlayerMenu(menu) },
+                        onTransportFocusChanged = { focused -> transportRowHasFocus = focused },
                         positionSec = clock.position,
                         durationSec = clock.duration,
                         isPaused = state.isPaused,
@@ -2395,10 +2732,7 @@ fun TvPlayerScreen(
                         scrubThumbnail = trickplayThumbnail,
                         bufferedAheadSec = bufferedAheadSec,
                         chapters = state.chapters,
-                        introRange = state.intro,
-                        creditsRange = state.credits,
-                        recapRange = state.recap,
-                        previewRange = state.preview,
+                        markers = state.markerTimeline,
                         // In a room, skip/scrub/seek are routed through the
                         // controller (transport_request → server → broadcast
                         // command → engine applies the seek locally). Solo
@@ -2411,24 +2745,8 @@ fun TvPlayerScreen(
                         skipForwardSeconds = seekIntervals.forwardSeconds,
                         canToggleAfterCommit = watchParty == null,
                         playbackSpeed = if (watchParty != null) 1.0 else playbackSpeed,
-                        onSkipBack = {
-                            if (canSeekInRoom) {
-                                performRelativeSeek(
-                                    -resolvedSkipBackMs(),
-                                    roomSnapshot,
-                                    revealControls = true,
-                                )
-                            }
-                        },
-                        onSkipForward = {
-                            if (canSeekInRoom) {
-                                performRelativeSeek(
-                                    resolvedSkipForwardMs(),
-                                    roomSnapshot,
-                                    revealControls = true,
-                                )
-                            }
-                        },
+                        onSkipBack = { overlaySkip(-1) },
+                        onSkipForward = { overlaySkip(1) },
                         onBeginScrub = {
                             // In a room the scrub starts from a pending seek's
                             // target, where the overlay already shows the playhead.
@@ -2445,7 +2763,7 @@ fun TvPlayerScreen(
                             } else {
                                 // seekImmediate pre-writes position so a scrub
                                 // committed into the credits region isn't mistaken
-                                // for natural playback crossing the credits point.
+                                // for natural playback crossing the Up Next point.
                                 viewModel.seekImmediate(targetSec)
                             }
                             viewModel.setControlsVisible(true)
@@ -2463,16 +2781,6 @@ fun TvPlayerScreen(
                             }
                             viewModel.setControlsVisible(true)
                         },
-                        // The Tune button IS the cog: same settings entry point
-                        // as the remote's Menu/Settings key, so same landing tab.
-                        onOpenHUD = {
-                            requestedHudTab = HudTab.Video
-                            viewModel.openHUD()
-                        },
-                        onOpenQuickSubtitles = {
-                            showQuickSubtitlePicker = true
-                            viewModel.setControlsVisible(true)
-                        },
                         // Only offered when there is something to advance to;
                         // the view model owns that predicate so the manual
                         // control and the automatic trigger cannot disagree.
@@ -2482,25 +2790,30 @@ fun TvPlayerScreen(
                             null
                         },
                         onClose = {
-                            if (watchParty != null) showPartyPanel = true else stopPlaybackAndExit()
+                            if (watchParty != null) showPartyPanel = true else leavePlayerOnTv()
                         },
                     )
                     }
                 }
 
                 if (!isInPictureInPictureMode && state.hudOpen) {
-                    // Floating top-center rail and card over a light scrim, so
-                    // the picture stays watchable behind it. The HUD fills the
-                    // screen and places itself; mirrors tvOS TVPlayerInfoHUD.
+                    // The open menu above the timeline, or Info at the top,
+                    // with no scrim, so the picture stays watchable. The HUD
+                    // fills the screen and places itself; mirrors tvOS
+                    // TVPlayerInfoHUD.
                     Box(modifier = Modifier.fillMaxSize()) {
                         TvPlayerClockScope(viewModel, roomPendingSeekSeconds) { clock ->
                         TvPlayerHud(
+                            menu = hudMenu,
+                            playbackDetail = playbackDetail,
+                            onPlaybackDetailChange = { playbackDetail = it },
                             title = state.title,
                             positionSec = clock.position,
                             durationSec = clock.duration,
                             seasonNumber = state.seasonNumber,
                             episodeNumber = state.episodeNumber,
-                            audioTracks = state.audioTracks,
+                            episodeLabels = state.episodeLabels,
+                            airDate = state.episodeAirDate,
                             videoQualities = state.videoQualities,
                             videoQualityPreference = state.videoQualityPreference,
                             autoQualityLimited = bufferingAutoLimited,
@@ -2509,8 +2822,6 @@ fun TvPlayerScreen(
                             onSelectFileVersion = viewModel::onSelectFileVersion,
                             // A Watch Party plays one exact file at 1x.
                             versionAndSpeedControlsVisible = watchParty == null,
-                            subtitleTracks = state.subtitleTracks,
-                            subtitleUrls = state.subtitleUrls,
                             subtitlePresentation = subtitlePresentation,
                             stats = state.stats,
                             playbackPlan = state.playbackPlan,
@@ -2534,10 +2845,7 @@ fun TvPlayerScreen(
                             autoPlayNext = autoPlayNextEnabled,
                             onAutoPlayNextChanged = viewModel::onSetAutoPlayNext,
                             audioDelayMs = audioDelayMs,
-                            audioDelayEnabled = audioOutputPath.allowsAudioDelay(
-                                planClaimsPassthrough = state.playbackPlan?.claims?.audio?.passthrough,
-                            ),
-                            audioOutputPath = audioOutputPath,
+                            audioDelayEnabled = audioDelayAvailable,
                             onAudioDelayChanged = viewModel::onAudioDelayChanged,
                             subtitleDelayMs = subtitleDelayMs,
                             subtitleDelayEnabled =
@@ -2546,11 +2854,24 @@ fun TvPlayerScreen(
                             subtitleAppearance = subtitleAppearance,
                             onSubtitleAppearanceChanged = viewModel::onSetSubtitleAppearance,
                             subtitleTextOpacitySupported = subtitleTextOpacitySupported,
+                            subtitleBrightness = if (subtitleBrightnessSupported) {
+                                TvHudSubtitleBrightness(
+                                    brightness = storedSubtitleBrightness,
+                                    activeRange = subtitleBrightnessRange,
+                                    effectivePercent = subtitleBrightness,
+                                    deviceOverride = subtitleBrightnessDeviceOverride,
+                                    enabled = !subtitlesMatchDevice,
+                                    onChange = brightnessState::setBrightness,
+                                    onDeviceOverrideChanged = brightnessState::setDeviceOverride,
+                                )
+                            } else {
+                                null
+                            },
                             onSubtitlesPaneShown = viewModel::onSubtitlesPaneShown,
                             subtitleSync = hudSubtitleSync,
                             onSyncSubtitle = viewModel::requestSubtitleSync,
                             onResetSubtitleTiming = viewModel::resetSubtitleTiming,
-                            onSearchSubtitles = if (state.mediaFileId != null) {
+                            onSearchSubtitles = if (canSearchSubtitles) {
                                 {
                                     viewModel.closeHUD()
                                     viewModel.openSubtitleSearchDialog()
@@ -2558,10 +2879,7 @@ fun TvPlayerScreen(
                             } else {
                                 null
                             },
-                            onTranslateWithAi = if (
-                                state.mediaFileId != null &&
-                                (aiTranslate.status.enabled || aiTranslate.status.transcribeEnabled)
-                            ) {
+                            onTranslateWithAi = if (canMakeSubtitles) {
                                 {
                                     viewModel.closeHUD()
                                     viewModel.openAiTranslateDialog()
@@ -2585,13 +2903,13 @@ fun TvPlayerScreen(
                                     } else {
                                         // Solo: seekImmediate pre-writes position so a
                                         // chapter jump into credits isn't mistaken for
-                                        // natural playback crossing the credits point.
+                                        // natural playback crossing the Up Next point.
                                         viewModel.seekImmediate(sec)
                                     }
                                 }
                             },
+                            chapterThumbnail = viewModel::chapterThumbnail,
                             onDismiss = { viewModel.closeHUD() },
-                            initialTab = requestedHudTab,
                         )
                         }
                     }
@@ -2657,19 +2975,6 @@ fun TvPlayerScreen(
                     }
                 }
 
-                if (!isInPictureInPictureMode && showQuickSubtitlePicker) {
-                    TvQuickSubtitlePicker(
-                        presentation = subtitlePresentation,
-                        onSelect = subtitlePresentation.onSelect,
-                        onSelectionComplete = {
-                            applyQuickSubtitlePickerExit(TvQuickSubtitlePickerExit.Selection)
-                        },
-                        onDismiss = {
-                            applyQuickSubtitlePickerExit(TvQuickSubtitlePickerExit.Back)
-                        },
-                    )
-                }
-
                 if (!isInPictureInPictureMode && state.showSubtitleSearchDialog) {
                     TvSubtitleSearchDialog(
                         state = subtitleSearch,
@@ -2708,11 +3013,30 @@ fun TvPlayerScreen(
             state.isLoading -> Unit
         }
 
+        val showRemoteStart = remoteStart != null && state.awaitingFirstFrame &&
+            state.error == null && !staleCastLaunch && !isInPictureInPictureMode
+        if (showRemoteStart && remoteStart != null) {
+            // A later episode in this player must never reuse the initial launch title.
+            val initial = state.contentId == contentId
+            TvRemotePlaybackTransition(
+                remoteStart.copy(
+                    title = remoteStart.title?.takeIf { initial }
+                        ?: state.title.takeIf { !state.isLoading && it.isNotBlank() },
+                    isSwitching = !initial || remoteStart.isSwitching,
+                ),
+            )
+        }
+        LaunchedEffect(castLaunchId, state.contentId, state.awaitingFirstFrame, state.error) {
+            if (!state.awaitingFirstFrame || state.error != null) {
+                siloCastReceiver.playerStateChanged(castLaunchId)
+            }
+        }
+
         val bufferingPlayerNotice = when (bufferingNoticeKind) {
             BufferingQualityNotice.LOWERED ->
-                PlayerNotice(stringResource(R.string.buffering_quality_lowered), NoticeTone.Info)
+                PlayerNotice(stringResource(CommonR.string.bufferingQuality_lowered), NoticeTone.Info)
             BufferingQualityNotice.CANT_LOWER ->
-                PlayerNotice(stringResource(R.string.buffering_quality_cant_lower), NoticeTone.Info)
+                PlayerNotice(stringResource(CommonR.string.bufferingQuality_cantLower), NoticeTone.Info)
             null -> null
         }
         TvPlayerOverlays(
@@ -2732,6 +3056,8 @@ fun TvPlayerScreen(
             roomActive = watchParty != null,
             showControls = state.showControls,
             hudOpen = state.hudOpen,
+            hudShowsInfo = state.hudOpen && tvPlayerMenuShowsInfo(hudMenu, playbackDetail),
+            hudMenuClearance = if (state.hudOpen) tvPlayerMenuTitleClearance(hudMenu, playbackDetail) else 0.dp,
             showNextUp = state.showNextUp,
             nextEpisode = state.nextEpisode,
             shuffle = state.shuffle,
@@ -2740,19 +3066,28 @@ fun TvPlayerScreen(
             nextUpCountdownTotalSeconds = state.nextUpCountdownTotalSeconds,
             autoPlayNextEnabled = autoPlayNextEnabled,
             introSkipState = visibleIntroSkipState,
-            manualSkipTarget = manualSkipTarget,
-            onManualMarkerSelect = { handleManualMarkerSelect() },
+            segmentSkipState = visibleSegmentSkipState,
+            segmentSkipKind = manualSkipTarget?.kind,
+            onSegmentPromptSelect = { handleSegmentPromptSelect() },
+            segmentSkipCountdownRun = segmentSkipCountdownRun,
+            segmentSkipTimerRunning = segmentSkipTimerRunning,
+            onSkipPillSeek = { direction, hold -> handleSkipPillSeek(direction, hold) },
+            onIntroPillFocusChanged = onIntroPillFocusChanged,
+            onMarkerPillFocusChanged = onMarkerPillFocusChanged,
             introSkipCountdownRun = introSkipCountdownRun,
             introSkipTimerRunning = introSkipTimerRunning,
             introSkipTotalSeconds = viewModel.introSkipTotalSeconds,
             // The scrubber commits its seek on focus loss, so the prompt must
-            // not take focus out from under an active scrub.
+            // not take focus out from under an active scrub. Nor from the quick
+            // subtitle picker: it draws in this window, so the pills still
+            // compose while it is open, and a pill that appeared focused then
+            // would take the picker's OK.
             introBannerMayTakeFocus = !state.isScrubbing && cleanSeekRate == 0,
             videoActive = videoActive,
             // The session request, the player's own buffering, and an outage
             // the player can't see all wait the same way. An error screen
             // owns the surface, and `fail()` leaves `isBuffering` set.
-            loading = state.error == null &&
+            loading = !showRemoteStart && state.error == null &&
                 (state.isLoading || state.isBuffering || sessionState is SessionState.Reconnecting),
             sleepTimerState = sleepTimerState,
             onPlayNextNow = viewModel::playNextEpisodeNow,
@@ -2761,10 +3096,10 @@ fun TvPlayerScreen(
             onStopShuffling = {
                 // Stop shuffling leaves the player, back to where the shuffle started.
                 viewModel.stopShuffling()
-                stopPlaybackAndExit()
+                leavePlayerOnTv()
             },
             onToggleAutoPlayNext = { viewModel.onSetAutoPlayNext(!autoPlayNextEnabled) },
-            onExitPlayback = { stopPlaybackAndExit() },
+            onExitPlayback = { leavePlayerOnTv() },
             onNextUpVideoBoundsChanged = { nextUpVideoBounds = it },
             onIntroPromptSelect = { handleIntroPromptSelect() },
             onDeckItems = state.onDeckItems,
@@ -2777,6 +3112,20 @@ fun TvPlayerScreen(
             qualityOfferLabel = lowerQuality?.label?.takeIf { qualityOfferVisible },
         )
         if (watchParty != null) {
+            if (state.error == null && !showPartyPanel) {
+                WatchPartyOverlay(
+                    party = watchParty.playback,
+                    room = roomSnapshot,
+                    // A new load publishes its content ID before its title. Keep the
+                    // previous episode's metadata off the countdown while it loads.
+                    title = if (!state.isLoading && state.contentId == roomSnapshot?.selectedContentId) {
+                        listOfNotNull(tvPlayerEyebrow(state), state.title.takeIf { it.isNotBlank() }).joinToString(" · ")
+                    } else null,
+                    playing = state.isPlaying,
+                    onGuestBack = { showPartyPanel = true },
+                    tv = true,
+                )
+            }
             TvWatchPartyPlayerOverlays(
                 watchParty = watchParty,
                 panelOpen = showPartyPanel,
@@ -2808,6 +3157,8 @@ private fun TvPlayerCommandEffects(
     isPaused: Boolean,
     playWhenReadyReconciliationGate: PlayWhenReadyReconciliationGate,
     playbackSpeed: Double,
+    /** The applied presets ask for decoded audio; see [DecodedAudioRemountEffect]. */
+    decodedAudioPresetsApplied: Boolean,
 ) {
     // Position polling — lifecycle-bounded so it doesn't outlive the screen.
     // Reads the player the backend mounts on, not the MediaController: a mount
@@ -2822,6 +3173,7 @@ private fun TvPlayerCommandEffects(
                 viewModel.onPositionChanged(
                     player.currentPosition,
                     player.duration.coerceAtLeast(0L),
+                    renderedFrames = player.renderedVideoFrames(),
                 )
                 // Mounted-transport extent for the VM's native-first seek
                 // decision (see TvPlayerViewModel.mountedSeekableSourceRange).
@@ -2873,7 +3225,7 @@ private fun TvPlayerCommandEffects(
         val backend = videoBackend ?: return@LaunchedEffect
         viewModel.subtitleMountRequests.collect { request ->
             if (!viewModel.canApplySubtitleMount(request)) return@collect
-            if (request.trackIndex == -1) {
+            if (request.owner.identity == SubtitleIdentity.Off || request.trackIndex == -1) {
                 if (backend.selectSubtitle(null)) {
                     viewModel.onSubtitleSelectionApplied(request)
                 } else {
@@ -2881,8 +3233,7 @@ private fun TvPlayerCommandEffects(
                 }
                 return@collect
             }
-            val selectedTrack = viewModel.uiState.value.subtitleTracks
-                .firstOrNull { it.index == request.trackIndex }
+            val selectedTrack = viewModel.resolveCurrentSubtitleTrack(request)
                 ?.toVideoTrackEntry()
             if (selectedTrack != null && backend.selectSubtitle(selectedTrack)) {
                 viewModel.onSubtitleSelectionApplied(request)
@@ -2924,6 +3275,12 @@ private fun TvPlayerCommandEffects(
     // Apply per-profile playback speed to the MediaController (a Watch Party
     // runs at 1x or the room's correction rate instead).
     TvPlaybackSpeedEffect(mediaController, watchParty != null, viewModel, playbackSpeed)
+    DecodedAudioRemountEffect(
+        backend = videoBackend,
+        presetsApplied = decodedAudioPresetsApplied,
+        audioOutput = viewModel.audioOutput,
+        remount = viewModel::remountForDecodedAudio,
+    )
 }
 
 /**
@@ -2951,7 +3308,7 @@ private fun TvSiloCastPlayerRegistration(
     val latestSiloCastHdrEnabled by rememberUpdatedState(hdrEnabled)
     val latestSiloCastSubtitleAppearance by rememberUpdatedState(subtitleAppearance)
     val latestSiloCastMediaController by rememberUpdatedState(mediaController)
-    DisposableEffect(siloCastReceiver, viewModel, contentId) {
+    DisposableEffect(siloCastReceiver, viewModel, contentId, castLaunchId) {
         // In a Watch Party a phone's transport is one more input: the TV
         // membership's permissions decide, so a host's phone controls the
         // room and a guest's is refused with a notice. Stop ends only this
@@ -2961,7 +3318,7 @@ private fun TvSiloCastPlayerRegistration(
                 if (watchParty != null) {
                     watchParty.setPlaying(play = true)
                 } else {
-                    viewModel.setPaused(false)
+                    viewModel.setPausedByViewer(false)
                     latestSiloCastMediaController?.play()
                 }
             },
@@ -2969,7 +3326,7 @@ private fun TvSiloCastPlayerRegistration(
                 if (watchParty != null) {
                     watchParty.setPlaying(play = false)
                 } else {
-                    viewModel.setPaused(true)
+                    viewModel.setPausedByViewer(true)
                     latestSiloCastMediaController?.pause()
                 }
             },
@@ -3059,8 +3416,12 @@ private fun TvPlayerIdleOverlay(
     title: String,
     // "MOVIE · 2026" or "SEVERANCE · S2:E4" above the title.
     eyebrow: String?,
-    // What the Subtitles button says when focused ("English", "Off").
-    subtitlesValue: String?,
+    menus: List<TvPlayerMenu>,
+    /** The menu open over the controls, or null. While set, the controls are out of focus. */
+    openMenu: TvPlayerMenu?,
+    playbackDetail: TvPlaybackDetail?,
+    onOpenMenu: (TvPlayerMenu) -> Unit,
+    onTransportFocusChanged: (Boolean) -> Unit,
     positionSec: Double,
     durationSec: Double,
     isPaused: Boolean,
@@ -3069,10 +3430,7 @@ private fun TvPlayerIdleOverlay(
     scrubThumbnail: androidx.compose.ui.graphics.ImageBitmap?,
     bufferedAheadSec: Double,
     chapters: List<org.siloserver.silo.model.catalog.VersionChapter>,
-    introRange: org.siloserver.silo.model.catalog.TimeRange?,
-    creditsRange: org.siloserver.silo.model.catalog.TimeRange?,
-    recapRange: org.siloserver.silo.model.catalog.TimeRange?,
-    previewRange: org.siloserver.silo.model.catalog.TimeRange?,
+    markers: org.siloserver.silo.domain.player.MarkerTimeline,
     onPlayPause: () -> Unit,
     onSkipBack: () -> Unit,
     onSkipForward: () -> Unit,
@@ -3081,8 +3439,6 @@ private fun TvPlayerIdleOverlay(
     onCommitScrub: () -> Unit,
     onCancelScrub: () -> Unit,
     focusRequest: TvIdleOverlayFocusRequest,
-    onOpenHUD: () -> Unit,
-    onOpenQuickSubtitles: () -> Unit,
     /** Non-null only while a next episode is resolved and not already shown. */
     onUpNext: (() -> Unit)? = null,
     onClose: () -> Unit,
@@ -3107,8 +3463,11 @@ private fun TvPlayerIdleOverlay(
     playbackSpeed: Double = 1.0,
 ) {
     val scrubberFocus = remember { FocusRequester() }
-    val playPauseFocus = remember { FocusRequester() }
+    val transportFocus = remember { TvTransportFocus() }
+    val playPauseFocus = transportFocus.requester(TvTransportTarget.PlayPause)
     var idleOverlayHasFocus by remember { mutableStateOf(false) }
+    val menuOpen = openMenu != null
+    val latestMenuOpen by rememberUpdatedState(menuOpen)
     // Observed per ROW, not for the overlay as a whole. `idleOverlayHasFocus` is
     // hasFocus on the overlay's root, so it is already true whenever ANY control
     // holds focus — including the scrubber. Using it as the arrival test made
@@ -3118,34 +3477,55 @@ private fun TvPlayerIdleOverlay(
     // needed a Back (which hides the overlay, clearing the flag) before Down.
     var scrubberHasFocus by remember { mutableStateOf(false) }
     var transportHasFocus by remember { mutableStateOf(false) }
+    var focusedTarget by remember { mutableStateOf<TvTransportTarget?>(null) }
+    // The row leaves with the overlay; its focus must not outlive it.
+    val latestOnTransportFocusChanged by rememberUpdatedState(onTransportFocusChanged)
+    DisposableEffect(Unit) {
+        onDispose { latestOnTransportFocusChanged(false) }
+    }
     LaunchedEffect(focusRequest.nonce) {
-        val overlayTarget = when (focusRequest.target) {
+        // A menu owns focus while it is open; the request that comes with its
+        // closing names where focus goes next.
+        if (latestMenuOpen) return@LaunchedEffect
+        val target = focusRequest.target
+        val overlayTarget = when (target) {
             TvIdleOverlayFocusTarget.Scrubber -> scrubberFocus
             TvIdleOverlayFocusTarget.Transport -> playPauseFocus
+            is TvIdleOverlayFocusTarget.Button -> transportFocus.requester(target.target)
         }
         requestFocusUntilObserved(
             maxAttempts = TvContentInitialFocusMaxAttempts,
             awaitAttempt = { withFrameNanos { } },
             requestFocus = overlayTarget::requestFocus,
             isFocused = {
-                when (focusRequest.target) {
+                when (target) {
                     TvIdleOverlayFocusTarget.Scrubber -> scrubberHasFocus
-                    TvIdleOverlayFocusTarget.Transport -> transportHasFocus
+                    TvIdleOverlayFocusTarget.Transport -> focusedTarget == TvTransportTarget.PlayPause
+                    is TvIdleOverlayFocusTarget.Button -> focusedTarget == target.target
                 }
             },
         )
     }
+    // Info covers the top of the screen and stands in for the controls; the
+    // other menus leave them in view under the menu. Chapters takes the
+    // title's place; the other menus keep the title clear of their panel.
+    val showsInfo = openMenu != null && tvPlayerMenuShowsInfo(openMenu, playbackDetail)
+    val overlayAlpha by animateFloatAsState(if (showsInfo) 0f else 1f, animationSpec = tween(160), label = "idleOverlayAlpha")
+    val hidesTitle = openMenu == TvPlayerMenu.Playback && playbackDetail == TvPlaybackDetail.Chapters
+    val titleEndClearance = openMenu?.let { tvPlayerMenuTitleClearance(it, playbackDetail) } ?: 0.dp
 
     Box(
         modifier = Modifier
             .onFocusChanged { idleOverlayHasFocus = it.hasFocus }
             .fillMaxSize()
+            .graphicsLayer { alpha = overlayAlpha }
             .onPreviewKeyEvent { event ->
                 when (
                     tvPlayerIdleOverlayRemoteKeyAction(
                         keyCode = event.nativeKeyEvent.keyCode,
                         action = event.nativeKeyEvent.action,
                         repeatCount = event.nativeKeyEvent.repeatCount,
+                        metaState = event.nativeKeyEvent.metaState,
                     )
                 ) {
                     TvPlayerRemoteKeyAction.PlayPause -> {
@@ -3153,10 +3533,14 @@ private fun TvPlayerIdleOverlay(
                         true
                     }
                     TvPlayerRemoteKeyAction.FocusTransport -> {
-                        playPauseFocus.claimFocusOrReport(
-                            target = "player_transport",
-                            action = "remote_focus_transport",
-                        )
+                        // Normally the activity's key bridge takes Down first;
+                        // this is the same rule for a press that reaches here.
+                        if (!transportHasFocus) {
+                            playPauseFocus.claimFocusOrReport(
+                                target = "player_transport",
+                                action = "remote_focus_transport",
+                            )
+                        }
                         true
                     }
                     TvPlayerRemoteKeyAction.SkipBack -> {
@@ -3167,14 +3551,16 @@ private fun TvPlayerIdleOverlay(
                         onSkipForward()
                         true
                     }
-                    // OpenPlaybackHud can't originate here — this surface leaves
-                    // dpadDownOpensHud off, because with the overlay up Down is
+                    TvPlayerRemoteKeyAction.OpenPlaybackMenu -> {
+                        onOpenMenu(TvPlayerMenu.Playback)
+                        true
+                    }
+                    // OpenInfo can't originate here — this surface leaves
+                    // dpadDownOpensInfo off, because with the overlay up Down is
                     // how focus reaches the transport row. Handled so the branch
                     // stays exhaustive if that ever changes.
-                    TvPlayerRemoteKeyAction.OpenSettingsHud,
-                    TvPlayerRemoteKeyAction.OpenPlaybackHud,
-                    -> {
-                        onOpenHUD()
+                    TvPlayerRemoteKeyAction.OpenInfo -> {
+                        onOpenMenu(TvPlayerMenu.Info)
                         true
                     }
                     // The activity-level remote key bridge acts on Stop before
@@ -3216,26 +3602,34 @@ private fun TvPlayerIdleOverlay(
                 ),
         ) {
             if (title.isNotBlank()) {
-                if (!eyebrow.isNullOrBlank()) {
+                // Laid out even when hidden, so the timeline does not move.
+                Column(
+                    modifier = Modifier
+                        .padding(end = titleEndClearance)
+                        .graphicsLayer { alpha = if (hidesTitle) 0f else 1f },
+                ) {
+                    if (!eyebrow.isNullOrBlank()) {
+                        androidx.tv.material3.Text(
+                            text = eyebrow.uppercase(),
+                            style = TvPlayerType.Eyebrow,
+                            maxLines = 1,
+                        )
+                    }
                     androidx.tv.material3.Text(
-                        text = eyebrow.uppercase(),
-                        style = TvPlayerType.Eyebrow,
+                        text = title,
+                        style = TvPlayerType.Title,
                         maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 16.dp),
                     )
                 }
-                androidx.tv.material3.Text(
-                    text = title,
-                    style = TvPlayerType.Title,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 4.dp, bottom = 16.dp),
-                )
             }
 
             // Interactive scrubber — capsule track with chapter ticks, interval
             // skip, hold-to-auto-seek, and Select to commit. tvOS spec §4.1.
             TvPlayerScrubber(
                 modifier = Modifier.onFocusChanged { scrubberHasFocus = it.hasFocus },
+                focusEnabled = !menuOpen,
                 positionSec = positionSec,
                 durationSec = durationSec,
                 bufferedAheadSec = bufferedAheadSec,
@@ -3248,18 +3642,7 @@ private fun TvPlayerIdleOverlay(
                         title = it.title.ifBlank { null },
                     )
                 },
-                introRangeSec = introRange
-                    ?.takeIf { it.end > it.start }
-                    ?.let { it.start..it.end },
-                creditsRangeSec = creditsRange
-                    ?.takeIf { it.end > it.start }
-                    ?.let { it.start..it.end },
-                recapRangeSec = recapRange
-                    ?.takeIf { it.end > it.start }
-                    ?.let { it.start..it.end },
-                previewRangeSec = previewRange
-                    ?.takeIf { it.end > it.start }
-                    ?.let { it.start..it.end },
+                markers = markers,
                 cancelOnBlur = false,
                 skipBackSeconds = skipBackSeconds,
                 skipForwardSeconds = skipForwardSeconds,
@@ -3285,19 +3668,24 @@ private fun TvPlayerIdleOverlay(
             Spacer(modifier = Modifier.height(16.dp))
 
             TvPlayerTransportCluster(
-                modifier = Modifier.onFocusChanged { transportHasFocus = it.hasFocus },
-                subtitlesValue = subtitlesValue,
+                modifier = Modifier.onFocusChanged { state ->
+                    transportHasFocus = state.hasFocus
+                    onTransportFocusChanged(state.hasFocus)
+                    if (!state.hasFocus) focusedTarget = null
+                },
                 isPlaying = !isPaused,
                 skipBackSeconds = skipBackSeconds,
                 skipForwardSeconds = skipForwardSeconds,
                 onSkipBack = onSkipBack,
                 onPlayPause = onPlayPause,
                 onSkipForward = onSkipForward,
-                onOpenQuickSubtitles = onOpenQuickSubtitles,
+                menus = menus,
+                openMenu = openMenu,
+                onOpenMenu = onOpenMenu,
                 onUpNext = onUpNext,
-                onOpenHUD = onOpenHUD,
                 onClose = onClose,
-                playPauseFocus = playPauseFocus,
+                focus = transportFocus,
+                onFocusedTarget = { target -> focusedTarget = target },
                 onMoveUpToScrubber = {
                     scrubberFocus.claimFocusOrReport(
                         target = "player_scrubber",
@@ -3314,78 +3702,30 @@ private fun TvPlayerIdleOverlay(
  * The small line above the player title: "SEVERANCE · S2:E4" for an episode
  * (whose title is the episode's own), "MOVIE · 2026" for a film.
  */
+@Composable
 internal fun tvPlayerEyebrow(state: TvPlayerViewModel.UiState): String? {
     val series = state.seriesTitle?.takeIf { it.isNotBlank() }
     if (series != null) {
-        val code = state.seasonNumber?.let { season -> state.episodeNumber?.let { "S$season:E$it" } }
+        val code = state.seasonNumber?.let { season ->
+            state.episodeNumber?.let {
+                EpisodeLabel.text(season, it, state.episodeLabels, state.episodeAirDate, EpisodeCodeStyle.Colon).text()
+            }
+        }
         return listOfNotNull(series, code).joinToString(" · ")
     }
-    val kind = "Movie".takeIf { state.contentType == "movie" }
-    return listOfNotNull(kind, state.year?.toString()).joinToString(" · ").ifBlank { null }
-}
-
-private fun formatSleepCountdown(seconds: Int): String {
-    val s = seconds.coerceAtLeast(0)
-    val m = s / 60
-    val sec = s % 60
-    return if (m > 0) "${m}m ${sec}s" else "${sec}s"
+    val kind = stringResource(CommonR.string.player_eyebrow_movie).takeIf { state.contentType == "movie" }
+    return listOfNotNull(kind, state.year?.let { LocaleFormat.integer(it, currentNumberLocale()) }).joinToString(" · ").ifBlank { null }
 }
 
 @Composable
-private fun TvQuickSubtitlePicker(
-    presentation: TvSubtitleHudPresentation,
-    onSelect: (SubtitleIdentity) -> Unit,
-    onSelectionComplete: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val checkedRow = presentation.rows.firstOrNull { row -> row.checked }
-    val focusedRow = presentation.rows.firstOrNull { row -> row.focused }
-    val unsupportedFormat = stringResource(CommonR.string.subtitle_track_unsupported_format)
-    val options = presentation.rows.map { row ->
-        HudPickerOption(
-            id = row.stableId,
-            label = if (row.applying) "${row.label} · Applying…" else row.label,
-            detail = unsupportedFormat.takeIf { row.unplayable },
-            enabled = !row.unplayable,
-        )
-    }
-
-    // Rendered as an in-window overlay, NOT a Dialog. A Dialog is a separate
-    // window; laying a translucent window over the video SurfaceView forces
-    // SurfaceFlinger off the hardware overlay onto GPU composition, which
-    // stutters playback for a frame or two as the picker appears (visible on
-    // Shield). Drawing in the player's own window leaves the video overlay
-    // undisturbed. HudPickerDialog self-focuses and traps D-pad internally;
-    // Back-to-dismiss is provided here since there's no Dialog to own it.
-    BackHandler(enabled = true, onBack = onDismiss)
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.42f)),
-        contentAlignment = Alignment.Center,
-    ) {
-        HudPickerDialog(
-            presentation = HudPickerPresentation(
-                title = "Subtitles",
-                options = options,
-                selectedId = checkedRow?.stableId
-                    ?: presentation.rows.firstOrNull()?.stableId.orEmpty(),
-                focusedId = focusedRow?.stableId
-                    ?: checkedRow?.stableId
-                    ?: presentation.rows.firstOrNull()?.stableId.orEmpty(),
-                closeOnSelect = false,
-                onFocused = presentation.onFocused,
-                onSelect = { stableId ->
-                    dispatchTvQuickSubtitlePickerSelection(
-                        presentation = presentation,
-                        stableId = stableId,
-                        onSelect = onSelect,
-                        onSelectionComplete = onSelectionComplete,
-                    )
-                },
-            ),
-            onClose = onDismiss,
-        )
+private fun formatSleepCountdown(seconds: Int): String {
+    val s = seconds.coerceAtLeast(0)
+    val m = s / 60
+    val sec = LocaleFormat.integer(s % 60)
+    return if (m > 0) {
+        stringResource(CommonR.string.catalog_runtimeMinutesSeconds, LocaleFormat.integer(m), sec)
+    } else {
+        stringResource(CommonR.string.catalog_runtimeSeconds, sec)
     }
 }
 
@@ -3407,13 +3747,13 @@ private fun TvRoomIndicator(
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         androidx.tv.material3.Text(
-            text = "Watch Party · $memberCount watching",
+            text = pluralStringResource(CommonR.plurals.player_watchParty_watching, memberCount, memberCount),
             color = Color.White,
             style = androidx.tv.material3.MaterialTheme.typography.labelLarge,
         )
         if (joinCode != null) {
             androidx.tv.material3.Text(
-                text = "Party code $joinCode",
+                text = stringResource(CommonR.string.player_watchParty_partyCode, joinCode),
                 color = Color.White.copy(alpha = 0.80f),
                 style = androidx.tv.material3.MaterialTheme.typography.labelMedium,
             )
@@ -3581,21 +3921,27 @@ private fun TvPlayerNextUpOverlay(
                                     modifier = Modifier.size(16.dp),
                                 )
                                 androidx.tv.material3.Text(
-                                    text = "Shuffling $scope",
+                                    text = stringResourceWithNames(CommonR.string.upNext_shuffling, scope.text(localizedResources()::seasonLabel)),
                                     color = Color.White.copy(alpha = 0.75f),
                                     style = androidx.tv.material3.MaterialTheme.typography.labelLarge,
                                     maxLines = 1,
                                 )
                             }
                         }
-                        val eyebrow = when {
-                            nextEpisode == null -> if (videoEnded) "Finished" else "More To Watch"
-                            shuffle != null -> "Up Next at Random"
-                            videoEnded -> "Playing Next"
-                            else -> "Up Next"
-                        }
+                        val eyebrow = stringResource(
+                            when {
+                                nextEpisode == null -> if (videoEnded) {
+                                    CommonR.string.upNext_headingFinished
+                                } else {
+                                    CommonR.string.upNext_headingNothing
+                                }
+                                shuffle != null -> CommonR.string.upNext_headingShuffle
+                                videoEnded -> CommonR.string.upNext_headingEnded
+                                else -> CommonR.string.upNext_heading
+                            },
+                        )
                         androidx.tv.material3.Text(
-                            text = eyebrow.uppercase(),
+                            text = eyebrow.displayUppercase(),
                             color = Color.White.copy(alpha = 0.52f),
                             style = androidx.tv.material3.MaterialTheme.typography.labelLarge,
                         )
@@ -3615,12 +3961,18 @@ private fun TvPlayerNextUpOverlay(
                                 }
                                 if (nextEpisode.isEpisode) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     androidx.tv.material3.Text(
-                                        text = "S${nextEpisode.seasonNumber}·E${nextEpisode.episodeNumber}",
+                                        text = EpisodeLabel.text(
+                                            nextEpisode.seasonNumber,
+                                            nextEpisode.episodeNumber,
+                                            nextEpisode.episodeLabels,
+                                            nextEpisode.airDate,
+                                            EpisodeCodeStyle.Dotted,
+                                        ).text(),
                                         color = Color.White.copy(alpha = 0.62f),
                                         style = androidx.tv.material3.MaterialTheme.typography.titleMedium,
                                     )
                                     androidx.tv.material3.Text(
-                                        text = nextEpisode.title ?: "Next Episode",
+                                        text = nextEpisode.title ?: stringResource(CommonR.string.upNext_nextEpisode),
                                         color = Color.White,
                                         style = androidx.tv.material3.MaterialTheme.typography.titleMedium,
                                         maxLines = 1,
@@ -3629,7 +3981,13 @@ private fun TvPlayerNextUpOverlay(
                                     // Runtime shares the episode line to keep the panel short.
                                     if (nextEpisode.runtimeMinutes > 0) {
                                         androidx.tv.material3.Text(
-                                            text = "· ${nextEpisode.runtimeMinutes} min",
+                                            text = "· ${
+                                                pluralStringResource(
+                                                    CommonR.plurals.upNext_runtime,
+                                                    nextEpisode.runtimeMinutes,
+                                                    nextEpisode.runtimeMinutes,
+                                                )
+                                            }",
                                             color = Color.White.copy(alpha = 0.46f),
                                             style = androidx.tv.material3.MaterialTheme.typography.titleMedium,
                                         )
@@ -3637,7 +3995,11 @@ private fun TvPlayerNextUpOverlay(
                                 }
                                 if (!nextEpisode.isEpisode && nextEpisode.runtimeMinutes > 0) {
                                     androidx.tv.material3.Text(
-                                        text = "${nextEpisode.runtimeMinutes} min",
+                                        text = pluralStringResource(
+                                            CommonR.plurals.upNext_runtime,
+                                            nextEpisode.runtimeMinutes,
+                                            nextEpisode.runtimeMinutes,
+                                        ),
                                         color = Color.White.copy(alpha = 0.46f),
                                         style = androidx.tv.material3.MaterialTheme.typography.labelMedium,
                                     )
@@ -3659,7 +4021,7 @@ private fun TvPlayerNextUpOverlay(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 TvDialogActionRow(
-                                    title = "Play Now",
+                                    title = stringResource(CommonR.string.upNext_playNow),
                                     onClick = onPlayNow,
                                     modifier = Modifier
                                         .width(220.dp)
@@ -3675,7 +4037,7 @@ private fun TvPlayerNextUpOverlay(
 
                             if (shuffle != null) {
                                 TvDialogActionRow(
-                                    title = "Pick Another",
+                                    title = stringResource(CommonR.string.upNext_pickAnother),
                                     onClick = onPickAnother,
                                     enabled = !shuffle.pickingAnother,
                                     modifier = Modifier.width(260.dp),
@@ -3684,20 +4046,20 @@ private fun TvPlayerNextUpOverlay(
                             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                                 if (!videoEnded) {
                                     TvDialogActionRow(
-                                        title = "Keep Watching",
+                                        title = stringResource(CommonR.string.upNext_keepWatching),
                                         onClick = onKeepWatching,
                                         modifier = Modifier.width(220.dp),
                                     )
                                 }
                                 TvDialogActionRow(
-                                    title = "Back",
+                                    title = stringResource(CommonR.string.common_back),
                                     onClick = onBack,
                                     modifier = Modifier.width(140.dp),
                                 )
                             }
                             shuffle?.message?.let { message ->
                                 androidx.tv.material3.Text(
-                                    text = message,
+                                    text = tvPlayerMessageText(message),
                                     color = Color(0xFFFFB4AB),
                                     style = androidx.tv.material3.MaterialTheme.typography.bodyMedium,
                                 )
@@ -3708,7 +4070,9 @@ private fun TvPlayerNextUpOverlay(
                             var autoPlayToggleFocused by remember { mutableStateOf(false) }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 androidx.tv.material3.Text(
-                                    text = "Auto-play is ${if (autoPlayEnabled) "On" else "Off"}",
+                                    text = stringResource(
+                                        if (autoPlayEnabled) CommonR.string.upNext_autoPlayOn else CommonR.string.upNext_autoPlayOff,
+                                    ),
                                     color = if (autoPlayToggleFocused) Color.Black else Color.White.copy(alpha = 0.54f),
                                     style = androidx.tv.material3.MaterialTheme.typography.labelMedium,
                                     modifier = Modifier
@@ -3726,7 +4090,7 @@ private fun TvPlayerNextUpOverlay(
                                         style = androidx.tv.material3.MaterialTheme.typography.labelMedium,
                                     )
                                     androidx.tv.material3.Text(
-                                        text = "Stop shuffling",
+                                        text = stringResource(CommonR.string.upNext_stopShuffling),
                                         color = if (stopFocused) Color.Black else Color.White.copy(alpha = 0.54f),
                                         style = androidx.tv.material3.MaterialTheme.typography.labelMedium,
                                         modifier = Modifier
@@ -3741,31 +4105,35 @@ private fun TvPlayerNextUpOverlay(
                         } else {
                             // Finished / no-next-episode state.
                             androidx.tv.material3.Text(
-                                text = if (videoEnded) "End of playback" else "Almost finished",
+                                text = stringResource(
+                                    if (videoEnded) CommonR.string.upNext_endOfPlayback else CommonR.string.upNext_almostFinished,
+                                ),
                                 color = Color.White,
                                 style = androidx.tv.material3.MaterialTheme.typography.headlineSmall,
                             )
                             androidx.tv.material3.Text(
-                                text = if (shuffle != null) "Nothing else in this shuffle can play." else "No next episode is available.",
+                                text = stringResource(
+                                    if (shuffle != null) CommonR.string.upNext_shuffleDone else CommonR.string.upNext_noNext,
+                                ),
                                 color = Color.White.copy(alpha = 0.62f),
                                 style = androidx.tv.material3.MaterialTheme.typography.bodyMedium,
                             )
                             if (!videoEnded) {
                                 TvDialogActionRow(
-                                    title = "Keep Watching",
+                                    title = stringResource(CommonR.string.upNext_keepWatching),
                                     onClick = onKeepWatching,
                                     modifier = Modifier
                                         .width(260.dp)
                                         .focusRequester(primaryFocus),
                                 )
                                 TvDialogActionRow(
-                                    title = "Back",
+                                    title = stringResource(CommonR.string.common_back),
                                     onClick = onBack,
                                     modifier = Modifier.width(160.dp),
                                 )
                             } else {
                                 TvDialogActionRow(
-                                    title = "Back",
+                                    title = stringResource(CommonR.string.common_back),
                                     onClick = onBack,
                                     modifier = Modifier
                                         .width(160.dp)
@@ -3866,7 +4234,7 @@ private fun TvNextUpOnDeckRow(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         androidx.tv.material3.Text(
-            text = "On Deck",
+            text = stringResource(CommonR.string.upNext_onDeck),
             color = Color.White.copy(alpha = 0.86f),
             style = androidx.tv.material3.MaterialTheme.typography.titleMedium,
             modifier = Modifier.padding(horizontal = 80.dp),
@@ -3892,7 +4260,7 @@ private fun TvNextUpOnDeckRow(
                             artworkAspectRatio = 16f / 9f,
                             width = cardWidth,
                         )
-                        item.subtitle?.let { subtitle ->
+                        tvOnDeckSubtitle(item)?.let { subtitle ->
                             androidx.tv.material3.Text(
                                 text = subtitle,
                                 color = Color.White.copy(alpha = 0.52f),
@@ -3939,7 +4307,7 @@ private fun TvCountdownRing(seconds: Int, totalSeconds: Int) {
             )
         }
         androidx.tv.material3.Text(
-            text = "$seconds",
+            text = LocaleFormat.integer(seconds, currentNumberLocale()),
             color = Color.White,
             style = androidx.tv.material3.MaterialTheme.typography.titleMedium,
         )
@@ -4112,19 +4480,21 @@ private fun TvPlayerViewModel.UiState.toSiloCastPlaybackState(
     subtitleAppearance: SubtitleAppearance,
     volumeState: SiloCastVolumeState,
 ): SiloCastPlaybackState {
+    // tvOS shape: "Series · S1 · E2", so remotes read the same for either TV.
+    // A date-labeled series (sports) sends the air date for both numbers.
+    val code = if (seasonNumber != null && episodeNumber != null) {
+        listOf(EpisodeLabel.englishText(seasonNumber, episodeNumber, episodeLabels, episodeAirDate, EpisodeCodeStyle.Spaced))
+    } else {
+        listOfNotNull(seasonNumber?.let { "S$it" }, episodeNumber?.let { "E$it" })
+    }
     return SiloCastPlaybackState(
         contentId = contentId,
         sessionId = sessionId,
         title = title,
-        // tvOS shape: "Series · S1 · E2", so remotes read the same for either TV.
-        subtitle = listOfNotNull(
-            seriesTitle?.takeIf { it.isNotBlank() },
-            seasonNumber?.let { "S$it" },
-            episodeNumber?.let { "E$it" },
-        ).joinToString(" · ").ifBlank { null },
+        subtitle = (listOfNotNull(seriesTitle?.takeIf { it.isNotBlank() }) + code).joinToString(" · ").ifBlank { null },
         isPlaying = isPlaying && !isPaused,
-        isLoading = isLoading,
-        isBuffering = isBuffering,
+        isLoading = isLoading || (awaitingFirstFrame && error == null),
+        isBuffering = isBuffering || (awaitingFirstFrame && error == null),
         currentTime = position,
         duration = duration,
         audioTracks = audioTracks.map { it.toSiloCastTrack(kind = "audio") },
@@ -4221,6 +4591,49 @@ private fun TvPlayerClockScope(
     content(pendingSeekSec?.let { clock.copy(position = it) } ?: clock)
 }
 
+/** Which form of a skip pill is on screen: null when none, else timed or untimed. */
+private enum class SkipPillForm { Timed, Untimed }
+
+private val IntroAutoSkipState.pillForm: SkipPillForm?
+    get() = when {
+        isTimed -> SkipPillForm.Timed
+        isVisible -> SkipPillForm.Untimed
+        else -> null
+    }
+
+/**
+ * Remembers which form of a pill held focus and, when the pill hides or
+ * changes form while holding it, calls [refocus]: the focus leaves with the
+ * pill, and the untimed pill never inherits the timed pill's focus. Returns
+ * the pill's focus callback (true while it, or something in it, has focus).
+ */
+@Composable
+private fun rememberRefocusWhenPillChanges(
+    form: SkipPillForm?,
+    refocus: suspend () -> Unit,
+): (Boolean) -> Unit {
+    val latestForm by rememberUpdatedState(form)
+    val latestRefocus by rememberUpdatedState(refocus)
+    // The form that held focus, or null when the pill does not hold it.
+    var focusedForm by remember { mutableStateOf<SkipPillForm?>(null) }
+    LaunchedEffect(form) {
+        val held = focusedForm ?: return@LaunchedEffect
+        if (held == form) return@LaunchedEffect
+        focusedForm = null
+        latestRefocus()
+    }
+    return remember {
+        { focused ->
+            if (focused) {
+                focusedForm = latestForm
+            } else if (latestForm == focusedForm) {
+                // Focus moved off a pill that stays up (or a menu covered it).
+                focusedForm = null
+            }
+        }
+    }
+}
+
 /**
  * The overlay layer stacked above the player surface: lifecycle notice, remote
  * message toast, Watch Party indicator, the Up Next
@@ -4242,6 +4655,10 @@ private fun TvPlayerOverlays(
     roomActive: Boolean,
     showControls: Boolean,
     hudOpen: Boolean,
+    /** Info is open at the top of the screen. */
+    hudShowsInfo: Boolean = false,
+    /** How far an open menu reaches in from the trailing edge. */
+    hudMenuClearance: Dp = 0.dp,
     showNextUp: Boolean,
     nextEpisode: NextEpisodeState?,
     nextUpVideoEnded: Boolean,
@@ -4250,8 +4667,17 @@ private fun TvPlayerOverlays(
     shuffle: TvShuffleUiState?,
     autoPlayNextEnabled: Boolean,
     introSkipState: IntroAutoSkipState,
-    manualSkipTarget: MarkerSkipTarget?,
-    onManualMarkerSelect: () -> Unit,
+    /** The recap and credits pill, as displayed, and which of the two it skips. */
+    segmentSkipState: IntroAutoSkipState,
+    segmentSkipKind: ManualMarkerKind?,
+    onSegmentPromptSelect: () -> Unit,
+    segmentSkipCountdownRun: Int,
+    segmentSkipTimerRunning: Boolean,
+    /** Left/Right on a focused skip pill; see [TvIntroAutoSkipBanner]'s onSeek. */
+    onSkipPillSeek: (direction: Int, hold: Boolean) -> Unit,
+    /** Whether each skip pill holds focus, so focus can be placed when it hides. */
+    onIntroPillFocusChanged: (Boolean) -> Unit,
+    onMarkerPillFocusChanged: (Boolean) -> Unit,
     /** Bumps when the pill's timer (re)starts, so its fill re-anchors. */
     introSkipCountdownRun: Int,
     /** False while the pill is up but its timer is frozen by a pause. */
@@ -4348,7 +4774,7 @@ private fun TvPlayerOverlays(
                         .padding(horizontal = 24.dp, vertical = 14.dp),
                 ) {
                     Text(
-                        text = message.text,
+                        text = message.textRes?.let { stringResource(it) } ?: tvPlayerMessageText(message.text),
                         color = Color.White,
                         style = MaterialTheme.typography.titleMedium,
                     )
@@ -4456,15 +4882,28 @@ private fun TvPlayerOverlays(
                         .padding(bottom = introSkipBottomInset, end = 32.dp),
                     contentAlignment = Alignment.BottomEnd,
                 ) {
-                    if (manualSkipTarget != null) {
-                        TvMarkerSkipPill(
-                            label = stringResource(if (manualSkipTarget.kind == ManualMarkerKind.Recap) R.string.marker_skip_recap else R.string.marker_skip_credits),
-                            onSelect = onManualMarkerSelect,
-                        )
-                    }
                     TvIntroAutoSkipBanner(
+                        modifier = Modifier.onFocusChanged { onMarkerPillFocusChanged(it.hasFocus) },
+                        state = segmentSkipState,
+                        onSelect = onSegmentPromptSelect,
+                        onSeek = onSkipPillSeek,
+                        totalSeconds = introSkipTotalSeconds,
+                        countdownRun = segmentSkipCountdownRun,
+                        timerRunning = segmentSkipTimerRunning,
+                        mayTakeFocus = introBannerMayTakeFocus,
+                        skipLabel = stringResource(
+                            if (segmentSkipKind == ManualMarkerKind.Recap) {
+                                CommonR.string.marker_skipRecap
+                            } else {
+                                CommonR.string.marker_skipCredits
+                            },
+                        ),
+                    )
+                    TvIntroAutoSkipBanner(
+                        modifier = Modifier.onFocusChanged { onIntroPillFocusChanged(it.hasFocus) },
                         state = introSkipState,
                         onSelect = onIntroPromptSelect,
+                        onSeek = onSkipPillSeek,
                         totalSeconds = introSkipTotalSeconds,
                         countdownRun = introSkipCountdownRun,
                         timerRunning = introSkipTimerRunning,
@@ -4493,7 +4932,7 @@ private fun TvPlayerOverlays(
                         .padding(horizontal = 20.dp, vertical = 10.dp),
                 ) {
                     Text(
-                        text = "Keeps buffering? Press OK to switch to $qualityOfferLabel.",
+                        text = stringResource(CommonR.string.buffering_watchPartyOffer, qualityOfferLabel),
                         color = Color.White,
                         style = MaterialTheme.typography.labelLarge,
                     )
@@ -4503,15 +4942,15 @@ private fun TvPlayerOverlays(
 
         // The loading spinner, centered on the picture whether the controls
         // show or not; the transport sits at the bottom, clear of it. It stays
-        // up through the HUD, where a quality or version pick reloads with the
-        // HUD still open. The HUD is a top-center card (top 56dp, up to 360dp
-        // tall), so the spinner centers in the band below it instead of under
-        // the card. Up Next draws it in its own video frame.
+        // up through the HUD, where a Dolby Vision toggle reloads with the HUD
+        // still open. It centers in the band below Info (top 30dp, about 250dp
+        // tall) and beside an open menu, instead of under either. Up Next
+        // draws it in its own video frame.
         if (spinnerVisible && !showNextUp) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = if (hudOpen) 416.dp else 0.dp),
+                    .padding(top = if (hudShowsInfo) 290.dp else 0.dp, end = hudMenuClearance),
                 contentAlignment = Alignment.Center,
             ) {
                 TvPlayerLoadingSpinner()
@@ -4522,20 +4961,61 @@ private fun TvPlayerOverlays(
 /** The player's one loading indicator: a plain spinner with no label. Screen readers hear "Loading". */
 @Composable
 private fun TvPlayerLoadingSpinner() {
+    val loading = stringResource(CommonR.string.common_loading)
     CircularProgressIndicator(
         color = TvPlayerChrome.Paper,
         strokeWidth = 4.dp,
         modifier = Modifier
             .size(64.dp)
-            .semantics { contentDescription = "Loading" },
+            .semantics { contentDescription = loading },
     )
 }
 
 /**
- * Pads the cue canvas's bottom so cues sit at least [reachPx] above the
- * bottom of the screen, clear of the controls; 0 clears the lift.
+ * A player error or notice in the interface language when the player wrote it
+ * ([TvPlayerErrors]); text from the server or the shared module as it is.
  */
-private fun liftSubtitlesClearOfControls(subtitleView: android.view.View, reachPx: Int) {
+@Composable
+internal fun tvPlayerMessageText(message: String): String {
+    return LocalResources.current.tvPlayerMessage(message)
+}
+
+/** [tvPlayerMessageText] outside composition, for a toast. */
+internal fun android.content.res.Resources.tvPlayerMessage(message: String): String {
+    TvPlayerErrors.res(message)?.let { return getString(it) }
+    TvSubtitleFailure.messageFor(message)?.let { return getString(it) }
+    val (id, detail) = TvPlayerErrors.prefixed(message) ?: return message
+    return getString(id, TvPlayerErrors.res(detail)?.let { getString(it) } ?: detail)
+}
+
+/**
+ * The error screen's text: the catalog string a shared producer named for
+ * exactly this [error] ([errorRes]), else [tvPlayerMessageText].
+ */
+@Composable
+private fun tvPlayerErrorText(error: String, errorRes: TvPlayerErrorRes?): String =
+    if (errorRes != null && errorRes.message == error) stringResource(errorRes.res) else tvPlayerMessageText(error)
+
+/** An On Deck card's second line: "S2·E5 — Title" for an episode, else the year. */
+@Composable
+private fun tvOnDeckSubtitle(item: TvOnDeckItem): String? {
+    val season = item.seasonNumber
+    val episode = item.episodeNumber
+    if (season == null || episode == null) return item.year?.let { LocaleFormat.integer(it, currentNumberLocale()) } ?: item.subtitle
+    val code = EpisodeLabel.text(season, episode, item.episodeLabels, item.airDate, EpisodeCodeStyle.Dotted).text()
+    return code + (item.subtitle?.let { " — ${bidiIsolated(it, isRightToLeftText())}" } ?: "")
+}
+
+/**
+ * Lifts text cues so they sit at least [reachPx] above the bottom of the
+ * screen, clear of the controls; 0 clears the lift. ASS shrinks to fit
+ * above them (see [SubtitleManager.liftTextCues]).
+ */
+private fun liftSubtitlesClearOfControls(
+    subtitleManager: SubtitleManager,
+    subtitleView: androidx.media3.ui.SubtitleView,
+    reachPx: Int,
+) {
     val liftPx = if (reachPx > 0) {
         val location = IntArray(2)
         subtitleView.getLocationInWindow(location)
@@ -4544,7 +5024,5 @@ private fun liftSubtitlesClearOfControls(subtitleView: android.view.View, reachP
     } else {
         0
     }
-    if (subtitleView.paddingBottom != liftPx) {
-        subtitleView.setPadding(subtitleView.paddingLeft, subtitleView.paddingTop, subtitleView.paddingRight, liftPx)
-    }
+    subtitleManager.liftTextCues(subtitleView, liftPx)
 }

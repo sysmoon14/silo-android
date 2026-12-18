@@ -1,10 +1,14 @@
 package org.siloserver.silo.android.ui.screens.personal
 
+import org.siloserver.silo.android.ui.components.cardArtworkAspectRatio
+import org.siloserver.silo.viewmodel.DetailSeeds
 import org.siloserver.silo.common.cards.LocalEpisodeSpoilerPrefs
 import org.siloserver.silo.model.settings.EpisodeSpoilers
 
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
+import androidx.annotation.StringRes
+import org.siloserver.silo.android.ui.components.CardMenuState
+import org.siloserver.silo.android.ui.components.cardMenuClickable
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,9 +39,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -48,12 +52,14 @@ import org.siloserver.silo.android.ui.components.EmptyStateView
 import org.siloserver.silo.android.ui.components.ErrorView
 import org.siloserver.silo.android.ui.components.PosterGridSkeleton
 import org.siloserver.silo.android.ui.screens.browse.CatalogGrid
+import org.siloserver.silo.android.ui.screens.browse.rememberCatalogGridState
 import org.siloserver.silo.android.ui.components.rememberShimmerProgress
 import org.siloserver.silo.android.ui.components.MediaCardContextMenu
-import org.siloserver.silo.android.ui.components.WatchedBadge
 import org.siloserver.silo.android.ui.components.rememberBrowseItemCardActions
 import org.siloserver.silo.common.ui.components.SpoilerImage
 import org.siloserver.silo.common.overlays.CardOverlayVariant
+import org.siloserver.silo.common.overlays.CardWatchStatusBadge
+import org.siloserver.silo.overlays.CardWatchStatus
 import org.siloserver.silo.common.overlays.CardOverlays
 import org.siloserver.silo.common.overlays.LocalCardOverlayUiState
 import org.siloserver.silo.model.catalog.BrowseItem
@@ -61,18 +67,23 @@ import org.siloserver.silo.overlays.OverlayDataExtractor
 import org.siloserver.silo.viewmodel.FavoritesViewModel
 import org.siloserver.silo.viewmodel.HistoryViewModel
 import org.siloserver.silo.viewmodel.PersonalListQuery
+import org.siloserver.silo.viewmodel.PersonalListViewModel
 import org.siloserver.silo.viewmodel.PersonalListUiState
 import org.siloserver.silo.viewmodel.WatchlistViewModel
 import org.koin.compose.viewmodel.koinViewModel
 import org.siloserver.silo.android.ui.navigation.LocalHeroSourceHandoff
+import org.siloserver.silo.common.R as CommonR
+import org.siloserver.silo.common.i18n.text
+import org.siloserver.silo.common.i18n.LocaleFormat
+import org.siloserver.silo.common.i18n.currentNumberLocale
 
 private enum class PersonalMediaType(
-    val label: String,
-    val emptyTitle: String,
-    val emptySubtitle: String,
+    @StringRes val label: Int,
+    @StringRes val emptyTitle: Int,
+    @StringRes val emptySubtitle: Int,
 ) {
-    Movies("Movies", "No movies", "There are no movies in this list."),
-    TvShows("TV Shows", "No TV shows", "There are no TV shows in this list."),
+    Movies(CommonR.string.personal_filter_movies, CommonR.string.personal_movies_empty, CommonR.string.personal_movies_emptyBody),
+    TvShows(CommonR.string.personal_filter_tvShows, CommonR.string.personal_tvShows_empty, CommonR.string.personal_tvShows_emptyBody),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -87,7 +98,7 @@ private fun PersonalMediaTypeSelector(
                 selected = selected == type,
                 onClick = { onSelected(type) },
                 shape = SegmentedButtonDefaults.itemShape(index, PersonalMediaType.entries.size),
-                label = { androidx.compose.material3.Text(type.label) },
+                label = { androidx.compose.material3.Text(stringResource(type.label)) },
             )
         }
     }
@@ -102,31 +113,21 @@ fun FavoritesGridContent(
     /** Sort/filter to fetch with; null keeps whatever the ViewModel has. */
     query: PersonalListQuery? = null,
     viewModel: FavoritesViewModel = koinViewModel(),
+    showMediaSelector: Boolean = true,
+    gridState: LazyGridState = rememberCatalogGridState(),
 ) {
-    val state by viewModel.uiState.collectAsState()
-    var mediaType by remember { mutableStateOf(PersonalMediaType.Movies) }
-    if (query != null) {
-        LaunchedEffect(query) { viewModel.applyQuery(query) }
-    }
-
-    PersonalMediaGridContent(
-        state = state,
+    SavedMediaGridContent(
+        viewModel = viewModel,
+        query = query,
+        showMediaSelector = showMediaSelector,
+        gridState = gridState,
+        onItemClick = onItemClick,
         modifier = modifier,
         contentPadding = contentPadding,
-        header = { listState ->
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                PersonalMediaTypeSelector(mediaType, onSelected = { mediaType = it })
-                header?.invoke(listState)
-            }
-        },
-        mediaType = mediaType,
-        emptyTitle = "No favorites",
-        emptySubtitle = "Tap the heart icon on any item to add it here",
+        header = header,
+        emptyTitle = stringResource(CommonR.string.personal_favorites_empty),
+        emptySubtitle = stringResource(CommonR.string.personal_favorites_emptyTapHint),
         emptyIcon = Icons.Outlined.FavoriteBorder,
-        onRetry = viewModel::retry,
-        onRefresh = viewModel::refresh,
-        onLoadMore = viewModel::loadMore,
-        onItemClick = onItemClick,
     )
 }
 
@@ -139,27 +140,75 @@ fun WatchlistGridContent(
     /** Sort/filter to fetch with; null keeps whatever the ViewModel has. */
     query: PersonalListQuery? = null,
     viewModel: WatchlistViewModel = koinViewModel(),
+    showMediaSelector: Boolean = true,
+    gridState: LazyGridState = rememberCatalogGridState(),
+) {
+    SavedMediaGridContent(
+        viewModel = viewModel,
+        query = query,
+        showMediaSelector = showMediaSelector,
+        gridState = gridState,
+        onItemClick = onItemClick,
+        modifier = modifier,
+        contentPadding = contentPadding,
+        header = header,
+        emptyTitle = stringResource(CommonR.string.personal_watchlist_empty),
+        emptySubtitle = stringResource(CommonR.string.personal_watchlist_emptyTapHint),
+        emptyIcon = Icons.Outlined.BookmarkBorder,
+    )
+}
+
+@Composable
+private fun SavedMediaGridContent(
+    viewModel: PersonalListViewModel,
+    query: PersonalListQuery?,
+    showMediaSelector: Boolean,
+    gridState: LazyGridState,
+    onItemClick: (String) -> Unit,
+    modifier: Modifier,
+    contentPadding: PaddingValues,
+    header: (@Composable (PersonalListUiState) -> Unit)?,
+    emptyTitle: String,
+    emptySubtitle: String,
+    emptyIcon: ImageVector,
 ) {
     val state by viewModel.uiState.collectAsState()
     var mediaType by remember { mutableStateOf(PersonalMediaType.Movies) }
     if (query != null) {
-        LaunchedEffect(query) { viewModel.applyQuery(query) }
+        LaunchedEffect(viewModel, query) {
+            // Refresh replaces the list with page one and clears errors. Only
+            // refresh a successful, idle list at the top so Back preserves both
+            // the loaded pages of a scrolled list and Retry after a failed read.
+            val atTop = gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0
+            val idle = !state.isLoading && !state.isLoadingMore && !state.isRefreshing
+            if (!showMediaSelector && atTop && idle && state.error == null && state.query == query) {
+                viewModel.refresh()
+            } else {
+                // An unchanged query preserves the list. A new sort or filter resets it.
+                viewModel.applyQuery(query)
+            }
+        }
     }
 
+    // Standalone saved lists have their own selector. In For You the toolbar
+    // sets the catalog type on every page, including subsequent grid pages.
     PersonalMediaGridContent(
         state = state,
         modifier = modifier,
         contentPadding = contentPadding,
-        header = { listState ->
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                PersonalMediaTypeSelector(mediaType, onSelected = { mediaType = it })
-                header?.invoke(listState)
+        gridState = gridState,
+        header = if (showMediaSelector) {
+            { listState ->
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PersonalMediaTypeSelector(mediaType, onSelected = { mediaType = it })
+                    header?.invoke(listState)
+                }
             }
-        },
-        mediaType = mediaType,
-        emptyTitle = "Watchlist is empty",
-        emptySubtitle = "Tap the bookmark icon on any item to add it here",
-        emptyIcon = Icons.Outlined.BookmarkBorder,
+        } else header,
+        mediaType = mediaType.takeIf { showMediaSelector },
+        emptyTitle = emptyTitle,
+        emptySubtitle = emptySubtitle,
+        emptyIcon = emptyIcon,
         onRetry = viewModel::retry,
         onRefresh = viewModel::refresh,
         onLoadMore = viewModel::loadMore,
@@ -182,8 +231,8 @@ fun HistoryGridContent(
         modifier = modifier,
         contentPadding = contentPadding,
         header = header,
-        emptyTitle = "No watch history",
-        emptySubtitle = "Items you watch will appear here",
+        emptyTitle = stringResource(CommonR.string.personal_history_empty),
+        emptySubtitle = stringResource(CommonR.string.personal_history_emptyBody),
         emptyIcon = Icons.Outlined.History,
         onRetry = viewModel::retry,
         onRefresh = viewModel::refresh,
@@ -205,12 +254,12 @@ private fun PersonalMediaGridContent(
     onItemClick: (String) -> Unit,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(0.dp),
-    // Optional full-width row that scrolls with the grid (For You's saved-list
-    // pills, the sort/filter controls). It also renders above the loading /
+    // The header scrolls with the grid and also renders above the loading /
     // empty / error views so the controls stay reachable when the list has
     // nothing to show. Receives the state so it can show the item count.
     header: (@Composable (PersonalListUiState) -> Unit)? = null,
     mediaType: PersonalMediaType? = null,
+    gridState: LazyGridState = rememberCatalogGridState(),
 ) {
     val layoutDirection = LocalLayoutDirection.current
     val visibleItems = remember(state.items, mediaType) {
@@ -243,7 +292,7 @@ private fun PersonalMediaGridContent(
             Column(modifier = modifier.padding(contentPadding)) {
                 header?.let { Box(modifier = Modifier.padding(16.dp)) { it(state) } }
                 ErrorView(
-                    message = state.error ?: "Unknown error",
+                    message = state.error?.text() ?: stringResource(CommonR.string.catalog_error_unknown),
                     onRetry = onRetry,
                     modifier = Modifier.weight(1f),
                 )
@@ -258,13 +307,13 @@ private fun PersonalMediaGridContent(
                 val selectedTypeEmpty = mediaType != null && state.items.isNotEmpty()
                 EmptyStateView(
                     title = when {
-                        filtered -> "No matches"
-                        selectedTypeEmpty -> mediaType?.emptyTitle ?: emptyTitle
+                        filtered -> stringResource(CommonR.string.personal_noMatches)
+                        selectedTypeEmpty -> mediaType?.let { stringResource(it.emptyTitle) } ?: emptyTitle
                         else -> emptyTitle
                     },
                     subtitle = when {
-                        filtered -> "No titles match the current filters."
-                        selectedTypeEmpty -> mediaType?.emptySubtitle ?: emptySubtitle
+                        filtered -> stringResource(CommonR.string.personal_noMatchesBody)
+                        selectedTypeEmpty -> mediaType?.let { stringResource(it.emptySubtitle) } ?: emptySubtitle
                         else -> emptySubtitle
                     },
                     icon = emptyIcon,
@@ -283,6 +332,7 @@ private fun PersonalMediaGridContent(
                 // items scroll edge to edge under any chrome the caller
                 // reserved space for.
                 CatalogGrid(
+                    gridState = gridState,
                     items = visibleItems,
                     isLoadingMore = state.isLoadingMore,
                     hasMore = state.hasMore && !state.isLoading,
@@ -303,7 +353,6 @@ private fun PersonalMediaGridContent(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MediaGridItem(
     item: BrowseItem,
@@ -319,24 +368,25 @@ fun MediaGridItem(
     val hideArtwork = EpisodeSpoilers.hidesBrowseArtwork(item, spoilerPrefs, userState.played, positionSeconds = positionSeconds)
     val hideDetailArtwork = EpisodeSpoilers.hidesBrowseArtwork(item, spoilerPrefs, userState.played, selectBackdrop = true, positionSeconds = positionSeconds)
     val overlayState = LocalCardOverlayUiState.current
-    var menuExpanded by remember { mutableStateOf(false) }
+    val menu = remember { CardMenuState() }
     val heroHandoff = LocalHeroSourceHandoff.current
 
     androidx.compose.foundation.layout.Column(
-        modifier = modifier.combinedClickable(
+        modifier = modifier.cardMenuClickable(
+            menu = menu,
             onClick = {
                 heroHandoff?.pendingArtworkUrl = (item.backdropUrl ?: item.posterUrl).takeUnless { hideDetailArtwork }
                 heroHandoff?.pendingArtworkThumbhash = if (hideDetailArtwork) null else item.backdropThumbhash ?: item.posterThumbhash
+                DetailSeeds.offer(item)
                 onClick()
             },
-            onLongClick = { menuExpanded = true },
         ),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(2f / 3.3f)
+                .aspectRatio(cardArtworkAspectRatio(item.type))
                 .clip(RoundedCornerShape(8.dp)),
         ) {
             SpoilerImage(
@@ -356,9 +406,7 @@ fun MediaGridItem(
                 )
             }
 
-            if (userState.played) {
-                WatchedBadge(modifier = Modifier.align(Alignment.TopEnd))
-            }
+            CardWatchStatusBadge(CardWatchStatus.of(userState), Modifier.fillMaxSize())
         }
 
         androidx.compose.material3.Text(
@@ -373,7 +421,7 @@ fun MediaGridItem(
 
         if (item.year > 0) {
             androidx.compose.material3.Text(
-                text = item.year.toString(),
+                text = LocaleFormat.integer(item.year, currentNumberLocale()),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Normal,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -381,11 +429,11 @@ fun MediaGridItem(
         }
 
         MediaCardContextMenu(
-            expanded = menuExpanded,
-            onDismiss = { menuExpanded = false },
+            menu = menu,
             actions = actions,
             isPlayed = userState.played,
             isFavorite = userState.isFavorite,
+            isNotInterested = userState.notInterested,
             isInWatchlist = userState.inWatchlist,
         )
     }

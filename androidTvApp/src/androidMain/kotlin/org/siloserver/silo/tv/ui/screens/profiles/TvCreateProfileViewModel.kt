@@ -2,20 +2,25 @@ package org.siloserver.silo.tv.ui.screens.profiles
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import org.siloserver.silo.common.R as CommonR
+import org.siloserver.silo.common.i18n.UiText
 import org.siloserver.silo.model.profile.AssignableLibraries
-import org.siloserver.silo.model.profile.CHOOSE_A_LIBRARY_MESSAGE
 import org.siloserver.silo.model.profile.CreateProfileRequest
 import org.siloserver.silo.model.profile.ProfileAccessLimits
 import org.siloserver.silo.model.profile.withAccessLimits
 import org.siloserver.silo.model.profile.Profile
+import org.siloserver.silo.model.profile.ProfilesResponse
 import org.siloserver.silo.model.profile.hasProfileNamed
 import org.siloserver.silo.network.ApiResult
 import org.siloserver.silo.repository.ProfileRepository
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.siloserver.silo.common.i18n.errorText
+import org.siloserver.silo.model.profile.CHOOSE_A_LIBRARY_TEXT
 
 /**
  * Mirrors the phone app's `CreateProfileViewModel`. Drives the TV create-profile
@@ -23,17 +28,21 @@ import kotlinx.coroutines.launch
  */
 data class TvCreateProfileUiState(
     val name: String = "",
+    val farmAvatarsSupported: Boolean = false,
+    val profileLoadFailed: Boolean = false,
     val selectedAvatar: String? = null,
-    val avatarStyleId: String = TvProfileAvatarPresets.DefaultStyleId,
-    val selectedAvatarSeed: String? = null,
-    val avatarBatch: Int = 0,
     val access: ProfileAccessLimits = ProfileAccessLimits(),
     val libraries: AssignableLibraries = AssignableLibraries.Loading,
     val pinEnabled: Boolean = false,
     val pin: String = "",
     val subtitleMode: String? = null,
+    /**
+     * The server takes `requests_allowed`, so the form shows the switch and
+     * sends it. Null until the household list has been read.
+     */
+    val requestsAllowedSupported: Boolean? = null,
     val isLoading: Boolean = false,
-    val error: String? = null,
+    val error: UiText? = null,
     val createSuccess: Boolean = false,
 )
 
@@ -48,52 +57,42 @@ class TvCreateProfileViewModel(
      *  effort: if the load fails the server still enforces the rule. */
     private var existingProfiles: List<Profile> = emptyList()
 
+    private var householdLoad: Job? = null
+
     init {
-        viewModelScope.launch {
-            (profileRepository.listProfiles() as? ApiResult.Success)?.let {
-                existingProfiles = it.data
-            }
-        }
+        loadProfiles()
         loadLibraries()
+    }
+
+    fun loadProfiles() {
+        if (householdLoad?.isActive == true || _uiState.value.isLoading) return
+        _uiState.update { it.copy(profileLoadFailed = false) }
+        householdLoad = viewModelScope.launch { loadHousehold() }
+    }
+
+    private suspend fun loadHousehold(): ApiResult<ProfilesResponse> {
+        val result = profileRepository.householdProfiles()
+        if (result is ApiResult.Success) {
+            existingProfiles = result.data.profiles
+            _uiState.update {
+                it.copy(
+                    profileLoadFailed = false,
+                    farmAvatarsSupported = result.data.farmAvatarsSupported,
+                    requestsAllowedSupported = result.data.requestsAllowedSupported,
+                )
+            }
+        } else {
+            _uiState.update { it.copy(profileLoadFailed = true) }
+        }
+        return result
     }
 
     fun onNameChanged(value: String) {
         _uiState.update { it.copy(name = value, error = null) }
     }
 
-    fun onAvatarSelected(emoji: String) {
-        _uiState.update { it.copy(selectedAvatar = emoji) }
-    }
-
-    fun onAvatarStyleSelected(styleId: String) {
-        _uiState.update {
-            it.copy(
-                avatarStyleId = styleId,
-                selectedAvatar = null,
-                selectedAvatarSeed = null,
-                avatarBatch = 0,
-            )
-        }
-    }
-
-    fun onAvatarPresetSelected(preset: TvProfileAvatarPresets.Preset) {
-        _uiState.update {
-            it.copy(
-                avatarStyleId = preset.styleId,
-                selectedAvatar = preset.ref,
-                selectedAvatarSeed = preset.seed,
-            )
-        }
-    }
-
-    fun onAvatarShuffle() {
-        _uiState.update {
-            it.copy(
-                avatarBatch = it.avatarBatch + 1,
-                selectedAvatar = null,
-                selectedAvatarSeed = null,
-            )
-        }
+    fun onAvatarSelected(avatarRef: String) {
+        _uiState.update { it.copy(selectedAvatar = avatarRef) }
     }
 
     fun loadLibraries() {
@@ -105,11 +104,15 @@ class TvCreateProfileViewModel(
     }
 
     fun onChildToggled(checked: Boolean) {
-        _uiState.update { it.copy(access = it.access.withChild(checked), error = null) }
+        _uiState.update { if (it.isLoading) it else it.copy(access = it.access.withChild(checked), error = null) }
     }
 
     fun onContentRatingSelected(rating: String?) {
         _uiState.update { it.copy(access = it.access.withContentRating(rating)) }
+    }
+
+    fun onRequestsAllowedToggled(allowed: Boolean) {
+        _uiState.update { if (it.isLoading) it else it.copy(access = it.access.withRequestsAllowed(allowed)) }
     }
 
     fun onLibraryRestrictionsToggled(enabled: Boolean) {
@@ -140,33 +143,57 @@ class TvCreateProfileViewModel(
 
     fun onCreateClick() {
         val current = _uiState.value
+        if (current.isLoading) return
 
         if (current.name.isBlank()) {
-            _uiState.update { it.copy(error = "Profile name is required") }
+            _uiState.update { it.copy(error = UiText.Res(CommonR.string.profiles_error_nameRequired)) }
             return
         }
         if (existingProfiles.hasProfileNamed(current.name)) {
-            _uiState.update { it.copy(error = "A profile with this name already exists") }
+            _uiState.update { it.copy(error = UiText.Res(CommonR.string.profiles_error_nameTaken)) }
             return
         }
         if (current.pinEnabled && current.pin.length != 4) {
-            _uiState.update { it.copy(error = "PIN must be 4 digits") }
+            _uiState.update { it.copy(error = UiText.Res(CommonR.string.profiles_error_pinLength)) }
             return
         }
         if (current.access.needsLibrary(assignable = current.libraries.ids)) {
-            _uiState.update { it.copy(error = CHOOSE_A_LIBRARY_MESSAGE) }
+            _uiState.update { it.copy(error = CHOOSE_A_LIBRARY_TEXT) }
             return
         }
 
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
 
+            // Without the support answer a Child Profile would be created with
+            // requests allowed, the server's default.
+            householdLoad?.join()
+            val requestsAllowedSupported = _uiState.value.requestsAllowedSupported ?: run {
+                val household = loadHousehold()
+                if (household !is ApiResult.Success) {
+                    // Worded as a failed create below: the server's explanation
+                    // when it refused, else the network error.
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            error = if (household is ApiResult.Error) {
+                                household.errorText(CommonR.string.newProfile_error_createFailed)
+                            } else {
+                                UiText.Res(CommonR.string.profiles_error_network)
+                            },
+                        )
+                    }
+                    return@launch
+                }
+                household.data.requestsAllowedSupported
+            }
+
             val request = CreateProfileRequest(
                 name = current.name,
-                avatar = current.effectiveAvatarRef(),
+                avatar = current.selectedAvatar,
                 pin = if (current.pinEnabled) current.pin else null,
                 subtitleMode = current.subtitleMode,
-            ).withAccessLimits(current.access)
+            ).withAccessLimits(current.access, requestsAllowedSupported)
 
             when (val result = profileRepository.createProfile(request)) {
                 is ApiResult.Success -> {
@@ -179,14 +206,14 @@ class TvCreateProfileViewModel(
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            error = result.message.ifBlank { "Failed to create profile" },
+                            error = result.errorText(CommonR.string.newProfile_error_createFailed),
                         )
                     }
                 }
 
                 is ApiResult.NetworkError -> {
                     _uiState.update {
-                        it.copy(isLoading = false, error = "Network error. Please try again.")
+                        it.copy(isLoading = false, error = UiText.Res(CommonR.string.profiles_error_network))
                     }
                 }
             }
@@ -197,12 +224,3 @@ class TvCreateProfileViewModel(
         _uiState.update { it.copy(createSuccess = false) }
     }
 }
-
-private fun TvCreateProfileUiState.effectiveAvatarRef(): String? =
-    TvProfileAvatarPresets.effectiveAvatarRef(
-        styleId = avatarStyleId,
-        selectedSeed = selectedAvatarSeed,
-        batch = avatarBatch,
-        name = name,
-        fallbackAvatar = selectedAvatar,
-    )

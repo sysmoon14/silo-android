@@ -1,19 +1,44 @@
 package org.siloserver.silo.tv.ui.screens.library
 
+import org.siloserver.silo.common.i18n.UiText
+import org.siloserver.silo.common.i18n.errorText
+import org.siloserver.silo.common.i18n.detailedErrorText
+import androidx.annotation.StringRes
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import org.siloserver.silo.catalog.sort.CatalogSortField
+import org.siloserver.silo.catalog.sort.CatalogSortRelevance
+import org.siloserver.silo.common.catalog.directionLabelRes
+import org.siloserver.silo.common.catalog.labelRes
+import org.siloserver.silo.common.R as CommonR
 import org.siloserver.silo.common.settings.BrowsePrefsStore
+import org.siloserver.silo.domain.MediaActionsCoordinator
 import org.siloserver.silo.model.catalog.AudiobookGroup
+import org.siloserver.silo.model.catalog.MediaItemUserState
+import org.siloserver.silo.model.catalog.isEpisodeItemType
 import org.siloserver.silo.model.catalog.BrowseItem
 import org.siloserver.silo.model.catalog.CatalogQueryGroup
 import org.siloserver.silo.model.catalog.CatalogQueryRule
 import org.siloserver.silo.model.section.LibraryCollection
 import org.siloserver.silo.model.section.LibraryCollectionsResponse
 import org.siloserver.silo.model.section.ResolvedSection
+import org.siloserver.silo.model.section.SectionItem
+import org.siloserver.silo.model.section.showsWholeList
 import org.siloserver.silo.network.ApiResult
+import org.siloserver.silo.network.AuthScopeSnapshot
 import org.siloserver.silo.network.apiv2.CatalogContinuationV2
 import org.siloserver.silo.repository.CatalogRepository
+import org.siloserver.silo.repository.MembershipActions
 import org.siloserver.silo.repository.SectionRepository
+import org.siloserver.silo.repository.port.MembershipPort
+import org.siloserver.silo.repository.port.NoOpUserItemStatePort
+import org.siloserver.silo.repository.port.PersonalWriteIntent
+import org.siloserver.silo.repository.port.UserItemStatePort
+import org.siloserver.silo.tv.ui.components.isTvProgressRow
+import org.siloserver.silo.viewmodel.HomeDismissal
+import org.siloserver.silo.viewmodel.applyLocalStateOverlay
 import org.siloserver.silo.tv.ui.util.tvCatalogMediaTypeFor
 import org.siloserver.silo.tv.ui.util.visibleOnTv
 import kotlinx.coroutines.Job
@@ -22,7 +47,10 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -35,15 +63,15 @@ import kotlinx.coroutines.sync.withPermit
  * variants are request presets over the same catalog grid, while Collections
  * and Recommended keep their dedicated surfaces.
  */
-enum class TvLibraryTab(val label: String) {
-    Recommended("Recommended"),
-    Collections("Collections"),
-    Browse("Browse"),
-    Genres("Genres"),
-    Alphabet("A-Z"),
-    RecentlyAdded("Recently Added"),
-    Authors("Authors"),
-    Series("Series"),
+enum class TvLibraryTab {
+    Recommended,
+    Collections,
+    Browse,
+    Genres,
+    Alphabet,
+    RecentlyAdded,
+    Authors,
+    Series,
 }
 
 /**
@@ -63,84 +91,131 @@ data class TvCollectionSection(
 )
 
 /**
- * Sortable catalog fields for the library Browse grid, mirroring tvOS
- * `CatalogSortKey` (labels, per-media-type availability, default order, and
- * direction hints). Wire values are the canonical server sort fields.
+ * One entry in a TV sort panel: a catalog sort field, or one of the "keep the
+ * source's own order" entries. Fields, names, and default directions come from
+ * the shared [CatalogSortField] list, which mirrors the web client.
  */
-enum class TvLibrarySortOption(val label: String, val wireValue: String) {
-    /**
-     * "Send no sort at all" — the server then keeps the source's intrinsic
-     * order (a library collection's manual / MDBList / smart order). Only
-     * offered where such an order exists ([availableForCollection]); the
-     * Browse grid has none, so it never lists this.
-     */
-    CollectionOrder("Collection Order", ""),
-    /**
-     * The same "send no sort" behaviour for personal lists (favorites /
-     * watchlist), where the stored order is most-recently-saved-first. It is a
-     * distinct entry with its own wire value rather than a relabelled
-     * [CollectionOrder]: two entries sharing the empty wire value would make
-     * [fromWire] and the panel's current-selection lookup ambiguous. The
-     * personal query builder maps it back to "no sort".
-     */
-    ListOrder("Recently Saved", "__list_order"),
-    Title("Title", "title"),
-    DateAdded("Date Added", "added_at"),
-    ReleaseDate("Release Date", "release_date"),
-    Year("Year", "year"),
-    Rating("Rating", "rating_imdb"),
-    Runtime("Runtime", "runtime"),
-    Resolution("Resolution", "resolution"),
-    Author("Author", "author"),
-    Narrator("Narrator", "narrator"),
-    SeriesName("Series", "series");
+data class TvLibrarySortOption(
+    @StringRes val labelRes: Int,
+    val wireValue: String,
+    /** Null for the source-order entries, which send no sort. */
+    val sortField: CatalogSortField?,
+) {
+    /** The sort key's name, as the sort pill and panel show it. */
+    val label: String
+        @Composable get() = stringResource(labelRes)
 
     /**
      * False for the "keep the source's own order" entries: they send no sort,
      * so there is no asc/desc to show, flip, or arrow.
      */
-    val hasDirection: Boolean get() = this != CollectionOrder && this != ListOrder
+    val hasDirection: Boolean get() = sortField != null
 
-    /** Short hint for the active direction (tvOS `directionLabel`). */
-    fun directionLabel(order: String): String = when (this) {
-        // No direction to report — the order is whatever the source defines.
-        CollectionOrder, ListOrder -> "Default"
-        Title, Author, Narrator, SeriesName -> if (order == "asc") "A–Z" else "Z–A"
-        ReleaseDate, Year, DateAdded -> if (order == "asc") "Oldest" else "Newest"
-        Runtime -> if (order == "asc") "Shortest" else "Longest"
-        Rating, Resolution -> if (order == "asc") "Lowest" else "Highest"
-    }
+    /** The direction a newly picked sort starts in (the server's natural direction for the field). */
+    val defaultOrder: String get() = sortField?.defaultOrder ?: "asc"
+
+    /** Short hint for the active direction ("A–Z", "Newest", ...; tvOS `directionLabel`). */
+    @Composable
+    fun directionLabel(order: String): String = stringResource(
+        // The source-order entries have no direction to report.
+        sortField?.directionLabelRes(order) ?: CommonR.string.library_direction_default,
+    )
 
     companion object {
-        fun fromWire(value: String): TvLibrarySortOption =
-            entries.firstOrNull { it.wireValue == value } ?: DateAdded
+        /**
+         * "Send no sort at all" — the server then keeps the source's intrinsic
+         * order (a library collection's manual / MDBList / smart order). Only
+         * offered where such an order exists ([availableForCollection]); the
+         * Browse grid has none, so it never lists this.
+         */
+        val CollectionOrder = TvLibrarySortOption(CommonR.string.catalog_sort_collectionOrder, "", null)
 
-        /** Sort keys offered for a library media type, in tvOS display order. */
-        fun availableFor(libraryType: String): List<TvLibrarySortOption> =
-            if (org.siloserver.silo.model.navigation.isAudiobookLikeLibraryType(libraryType)) {
-                listOf(Title, Author, Narrator, SeriesName, DateAdded, Runtime)
-            } else {
-                listOf(Title, DateAdded, ReleaseDate, Year, Rating, Runtime, Resolution)
-            }
+        /**
+         * The same "send no sort" behaviour for personal lists (favorites /
+         * watchlist), where the stored order is most-recently-saved-first. It
+         * has its own wire value rather than relabelling [CollectionOrder]: two
+         * entries sharing the empty wire value would make [fromWire] and the
+         * panel's current-selection lookup ambiguous. The personal query
+         * builder maps it back to "no sort".
+         */
+        val ListOrder = TvLibrarySortOption(CommonR.string.catalog_sort_recentlySaved, "__list_order", null)
+
+        val Title = of(CatalogSortField.Title)
+        val DateAdded = of(CatalogSortField.DateAdded)
+
+        fun of(field: CatalogSortField, relevance: CatalogSortRelevance = CatalogSortRelevance.Any) =
+            TvLibrarySortOption(field.labelRes(relevance), field.wireValue, field)
+
+        /** The entry for a wire value; [fallback] when it names nothing this client knows. */
+        fun fromWire(
+            value: String,
+            relevance: CatalogSortRelevance = CatalogSortRelevance.Any,
+            fallback: TvLibrarySortOption = DateAdded,
+        ): TvLibrarySortOption = when (value) {
+            CollectionOrder.wireValue -> CollectionOrder
+            ListOrder.wireValue -> ListOrder
+            else -> CatalogSortField.fromWire(value)?.let { of(it, relevance) } ?: fallback
+        }
+
+        /**
+         * Sort keys for a library's Browse grid, in the web client's order.
+         * [mediaScope] is the mixed library side being browsed, if any;
+         * [current] stays listed while it is the active sort.
+         */
+        fun availableFor(
+            libraryType: String,
+            mediaScope: String? = null,
+            shownRatingSources: Set<String> = emptySet(),
+            current: String? = null,
+        ): List<TvLibrarySortOption> {
+            val relevance = CatalogSortRelevance.forLibrary(libraryType, mediaScope)
+            return CatalogSortField.options(
+                relevance = relevance,
+                includePersonalized = true,
+                shownRatingSources = shownRatingSources,
+                keep = CatalogSortField.fromWire(current),
+            ).map { of(it, relevance) }
+        }
 
         /**
          * Sort keys for a library collection's detail grid. Leads with
          * [CollectionOrder] because that is the collection's own curation and
          * the state the page opens in; the rest follow the owning library's
          * media type, so an audiobook collection offers Author/Narrator/Series
-         * rather than the video-only Year/Rating/Resolution keys (Codex).
+         * rather than the video-only rating and resolution keys. Per-viewer
+         * sorts are left out: a library collection resolves without a viewer.
          */
-        fun availableForCollection(libraryType: String): List<TvLibrarySortOption> =
-            listOf(CollectionOrder) + availableFor(libraryType)
+        fun availableForCollection(
+            libraryType: String,
+            mediaScope: String? = null,
+            shownRatingSources: Set<String> = emptySet(),
+            current: String? = null,
+        ): List<TvLibrarySortOption> {
+            val relevance = CatalogSortRelevance.forLibrary(libraryType, mediaScope)
+            return listOf(CollectionOrder) + CatalogSortField.options(
+                relevance = relevance,
+                includePersonalized = false,
+                shownRatingSources = shownRatingSources,
+                keep = CatalogSortField.fromWire(current),
+            ).map { of(it, relevance) }
+        }
 
         /**
          * Sort keys for a personal list (favorites / watchlist). Leads with
          * [ListOrder] — the stored order the list opens in. [DateAdded] here
          * means "date added to the list", which is what the server sorts
-         * `added_at` by for these sources.
+         * `added_at` by for these sources. Matches the web client's favorites
+         * and watchlist pages: every field except the per-viewer ones.
          */
-        fun availableForPersonalList(): List<TvLibrarySortOption> =
-            listOf(ListOrder, Title, DateAdded, Year, Rating, Runtime)
+        fun availableForPersonalList(
+            shownRatingSources: Set<String> = emptySet(),
+            current: String? = null,
+        ): List<TvLibrarySortOption> = listOf(ListOrder) + CatalogSortField.options(
+            relevance = CatalogSortRelevance.Any,
+            includePersonalized = false,
+            shownRatingSources = shownRatingSources,
+            keep = CatalogSortField.fromWire(current),
+        ).map { of(it) }
     }
 }
 
@@ -167,6 +242,8 @@ class TvLibraryDetailViewModel(
     private val mediaScope: String? = null,
     private val browsePrefs: BrowsePrefsStore? = null,
     catalogLanguage: org.siloserver.silo.domain.settings.CatalogLanguageRevision? = null,
+    private val mediaActions: MediaActionsCoordinator? = null,
+    private val userItemState: UserItemStatePort = NoOpUserItemStatePort,
 ) : ViewModel() {
     /** Access changes this ViewModel has applied, kept while its screen is away. */
     val accessChanges = org.siloserver.silo.network.AccessChangeCursor()
@@ -174,10 +251,13 @@ class TvLibraryDetailViewModel(
     data class UiState(
         val title: String,
         val libraryType: String,
+        /** The mixed library side (`movie` / `series`) being browsed, if any. */
+        val mediaScope: String? = null,
         val selectedTab: TvLibraryTab = TvLibraryTab.Recommended,
         val sections: List<ResolvedSection> = emptyList(),
+        val membershipReadWitnesses: Set<MembershipActions.Intent> = emptySet(),
         val recommendedLoading: Boolean = true,
-        val recommendedError: String? = null,
+        val recommendedError: UiText? = null,
         val genres: List<String> = emptyList(),
         /** Full facet vocabulary for the Browse filter panel (lazy-loaded). */
         val facetOptions: org.siloserver.silo.model.catalog.CatalogFiltersResponse? = null,
@@ -188,18 +268,18 @@ class TvLibraryDetailViewModel(
         val browseLibraryHasItems: Boolean? = null,
         val browseLoading: Boolean = false,
         val browseLoadingMore: Boolean = false,
-        val browseError: String? = null,
+        val browseError: UiText? = null,
         val browseFilter: TvLibraryBrowseFilter = TvLibraryBrowseFilter(),
         val audiobookGroups: List<AudiobookGroup> = emptyList(),
         val audiobookGroupsHasMore: Boolean = false,
         val audiobookGroupsLoading: Boolean = false,
         val audiobookGroupsLoadingMore: Boolean = false,
-        val audiobookGroupsError: String? = null,
+        val audiobookGroupsError: UiText? = null,
         val selectedAudiobookGroup: AudiobookGroup? = null,
         val collections: List<LibraryCollection> = emptyList(),
         val collectionSections: List<TvCollectionSection> = emptyList(),
         val collectionsLoading: Boolean = false,
-        val collectionsError: String? = null,
+        val collectionsError: UiText? = null,
         /** "Preserve sort & filters" for this library's Browse grid (default ON). */
         val preserveFilters: Boolean = true,
     )
@@ -208,10 +288,43 @@ class TvLibraryDetailViewModel(
         UiState(
             title = libraryTitle,
             libraryType = libraryType,
+            mediaScope = mediaScope,
             preserveFilters = browsePrefs?.preserveEnabled(libraryId, mediaScope) ?: true,
         ),
     )
-    val uiState: StateFlow<UiState> = _uiState.asStateFlow()
+    private var recommendedOwner: AuthScopeSnapshot? = null
+    private data class WatchedChange(val intent: PersonalWriteIntent, val watched: Boolean)
+    private val pendingWatched = MutableStateFlow<Map<String, WatchedChange>>(emptyMap())
+    private val pendingDismissals = mutableSetOf<String>()
+    private val confirmedDismissals = mutableMapOf<String, SectionItem>()
+    private var hasShownRecommended = false
+
+    // Keep the server rows intact while a write is pending. A failed watched
+    // change then reveals the latest read without undoing any other card.
+    val uiState: StateFlow<UiState> = mediaActions?.let { coordinator ->
+        val memberships = coordinator.memberships
+        combine(_uiState, pendingWatched, memberships.actions, memberships.generation) { state, watched, actions, generation ->
+            if (state.sections.isEmpty()) return@combine state
+            if (recommendedOwner?.identityGeneration != generation) return@combine state.copy(sections = emptyList())
+            if (state.selectedTab != TvLibraryTab.Recommended) return@combine state
+            val changes = actions.values.mapNotNull { action ->
+                action.baseline?.takeIf { it !in state.membershipReadWitnesses && memberships.current(action.intent) }
+            }.groupBy { it.key.itemId }
+            if (watched.isEmpty() && changes.isEmpty()) return@combine state
+            state.copy(sections = state.sections.mapCards { item ->
+                val pending = watched[item.contentId]?.takeIf { coordinator.isCurrent(it.intent) }
+                val updated = pending?.let { item.withWatched(it.watched) } ?: item
+                changes[item.contentId].orEmpty().fold(updated) { card, change ->
+                    val userState = card.userState ?: MediaItemUserState()
+                    when (change.key.kind) {
+                        MembershipPort.Kind.FAVORITE -> card.copy(userState = userState.copy(isFavorite = change.present))
+                        MembershipPort.Kind.WATCHLIST -> card.copy(userState = userState.copy(inWatchlist = change.present))
+                        else -> card
+                    }
+                }
+            })
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, _uiState.value)
+    } ?: _uiState.asStateFlow()
 
     private val pageSize = 100
     private var loadedRecommended = false
@@ -238,6 +351,9 @@ class TvLibraryDetailViewModel(
     private var filtersJob: Job? = null
     private var collectionsJob: Job? = null
     private var recommendedJob: Job? = null
+
+    val libraryLayoutRevisions = sectionRepository.libraryLayoutRevisions
+    private var loadedLayoutRevision: Long? = null
 
     init {
         // Only the default Recommended tab loads eagerly. Filters (the genre
@@ -409,6 +525,73 @@ class TvLibraryDetailViewModel(
         }
     }
 
+    /** The first entry already has the eager read. Returning from playback or detail needs a fresh one. */
+    fun onRecommendedShown() {
+        if (hasShownRecommended && !_uiState.value.recommendedLoading) loadRecommended()
+        hasShownRecommended = true
+    }
+
+    private fun cardOwner(itemId: String): AuthScopeSnapshot? {
+        val owner = recommendedOwner ?: return null
+        val state = _uiState.value
+        if (state.selectedTab != TvLibraryTab.Recommended ||
+            owner.identityGeneration != mediaActions?.memberships?.generation?.value ||
+            state.sections.none { row -> row.items.any { it.contentId == itemId } }
+        ) return null
+        return owner
+    }
+
+    fun setWatched(itemId: String, watched: Boolean) {
+        val owner = cardOwner(itemId) ?: return
+        val coordinator = checkNotNull(mediaActions)
+        val intent = coordinator.beginWatched(itemId, watched)
+        pendingWatched.update { it + (itemId to WatchedChange(intent, watched)) }
+        viewModelScope.launch {
+            val result = coordinator.performPersonalWrite(intent)
+            if (pendingWatched.value[itemId]?.intent != intent) return@launch
+            if (result is ApiResult.Success && coordinator.isCurrent(intent) && recommendedOwner == owner) {
+                _uiState.update { state ->
+                    state.copy(sections = state.sections.mapCards { if (it.contentId == itemId) it.withWatched(watched) else it })
+                }
+                // The server also advances Next Up and recalculates series counts.
+                loadRecommended()
+            }
+            pendingWatched.update { it - itemId }
+        }
+    }
+
+    fun toggleFavorite(itemId: String, favorite: Boolean) =
+        setMembership(itemId, MembershipPort.Kind.FAVORITE, favorite)
+
+    fun toggleWatchlist(itemId: String, inWatchlist: Boolean) =
+        setMembership(itemId, MembershipPort.Kind.WATCHLIST, inWatchlist)
+
+    private fun setMembership(itemId: String, kind: MembershipPort.Kind, present: Boolean) {
+        cardOwner(itemId) ?: return
+        val memberships = checkNotNull(mediaActions).memberships
+        val intent = memberships.begin(itemId, kind, present)
+        viewModelScope.launch { memberships.perform(intent) }
+    }
+
+    fun dismissFromRecommended(item: SectionItem) {
+        val owner = cardOwner(item.contentId) ?: return
+        val dismissal = HomeDismissal.of(item) ?: return
+        if (!_uiState.value.sections.hasProgressCard(item) || !pendingDismissals.add(item.contentId)) return
+        viewModelScope.launch {
+            try {
+                val result = sectionRepository.dismissHomeItem(dismissal.surface, item.contentId, dismissal.anchor, owner)
+                if (result !is ApiResult.Success || recommendedOwner != owner) return@launch
+                if (_uiState.value.sections.hasProgressCard(item)) {
+                    confirmedDismissals[item.contentId] = item
+                    _uiState.update { it.copy(sections = it.sections.withoutProgressCard(item)) }
+                }
+                loadRecommended()
+            } finally {
+                pendingDismissals.remove(item.contentId)
+            }
+        }
+    }
+
     fun retryRecommended() {
         loadRecommended()
     }
@@ -523,7 +706,19 @@ class TvLibraryDetailViewModel(
         browsePrefs?.saveState(libraryId, state.browseFilter.toSavedState(), mediaScope)
     }
 
+    private fun clearRecommendedOwner() {
+        recommendedOwner = null
+        pendingWatched.value = emptyMap()
+        confirmedDismissals.clear()
+        _uiState.update { it.copy(sections = emptyList(), membershipReadWitnesses = emptySet()) }
+    }
+
+    fun refreshEditedLibrary() {
+        if (loadedLayoutRevision != libraryLayoutRevisions.value[libraryId]) loadRecommended()
+    }
+
     private fun loadRecommended() {
+        loadedLayoutRevision = libraryLayoutRevisions.value[libraryId]
         val run = ++recommendedGeneration
         loadedRecommended = true
         // A retry supersedes the running load; cancel it so its refill
@@ -534,21 +729,27 @@ class TvLibraryDetailViewModel(
 
             val owner = sectionRepository.captureLibrarySectionAuthority()
             if (run != recommendedGeneration || !kotlinx.coroutines.currentCoroutineContext().isActive) return@launch
+            if (owner != recommendedOwner) clearRecommendedOwner()
             if (owner == null) {
                 loadedRecommended = false
-                _uiState.update { it.copy(sections = emptyList(), recommendedLoading = false, recommendedError = "Sign in to load library sections.") }
+                _uiState.update { it.copy(sections = emptyList(), recommendedLoading = false, recommendedError = UiText.Res(CommonR.string.library_error_signInForSections)) }
                 return@launch
             }
             suspend fun mayPublish(): Boolean {
                 val valid = sectionRepository.isLibrarySectionAuthorityCurrent(owner)
                 if (run != recommendedGeneration || !kotlinx.coroutines.currentCoroutineContext().isActive) return false
                 if (!valid) {
+                    clearRecommendedOwner()
                     loadedRecommended = false
-                    _uiState.update { it.copy(sections = emptyList(), recommendedLoading = false) }
+                    _uiState.update { it.copy(recommendedLoading = false) }
                 }
                 return valid
             }
-            val layoutResult = sectionRepository.getLibrarySections(libraryId, owner)
+            var membershipWitnesses = mediaActions?.memberships?.readWitnesses().orEmpty()
+            val layoutResult = sectionRepository.getLibrarySections(libraryId, owner) {
+                // The offline layout can predate a confirmed change.
+                membershipWitnesses = emptySet()
+            }
             if (!mayPublish()) return@launch
             val layout = when (layoutResult) {
                 is ApiResult.Success -> layoutResult.data
@@ -557,7 +758,7 @@ class TvLibraryDetailViewModel(
                     _uiState.update {
                         it.copy(
                             recommendedLoading = false,
-                            recommendedError = layoutResult.message.ifBlank { "Failed to load sections" },
+                            recommendedError = layoutResult.errorText(CommonR.string.library_error_loadSections),
                         )
                     }
                     return@launch
@@ -567,7 +768,7 @@ class TvLibraryDetailViewModel(
                     _uiState.update {
                         it.copy(
                             recommendedLoading = false,
-                            recommendedError = "Network error: ${layoutResult.exception.message ?: "unknown"}",
+                            recommendedError = layoutResult.detailedErrorText(),
                         )
                     }
                     return@launch
@@ -587,7 +788,8 @@ class TvLibraryDetailViewModel(
             // measured common case has every section populated and makes zero
             // extra calls.
             val sections = layout.sections
-            val unresolved = sections.filter { it.items.isEmpty() && it.totalCount > 0 }
+            // A row of collections arrives with its cards and has no items to fetch.
+            val unresolved = sections.filter { !it.isCollectionRow && it.items.isEmpty() && it.totalCount > 0 }
             val resolved = if (unresolved.isEmpty()) {
                 sections
             } else {
@@ -607,7 +809,9 @@ class TvLibraryDetailViewModel(
 
             // Independent shelves can overlap, but keep each cursor chain sequential.
             val refillPermits = Semaphore(3)
-            val scoped = resolved.filterNot { it.featured }.map { section ->
+            // A row of collections is never a hero, so a featured flag on one
+            // is ignored rather than hiding the row.
+            val scoped = resolved.filterNot { it.featured && !it.isCollectionRow }.map { section ->
                 async {
                     refillPermits.withPermit {
                         scopeTvLibrarySection(section, mediaScope) { cursor ->
@@ -618,13 +822,29 @@ class TvLibraryDetailViewModel(
                     }
                 }
             }.awaitAll()
+            val rows = scoped.map { it.section }.visibleOnTv()
+            val ids = rows.flatMap { row -> row.items.map { it.contentId } }.distinct()
+            val displayed = if (ids.isEmpty()) rows else applyLocalStateOverlay(
+                rows, userItemState.localContentStates(ids), userItemState.localPlaybackProgressForContent(ids),
+            )
             if (!mayPublish()) return@launch
+            recommendedOwner = owner
+            // An offline fallback can still contain the card just removed.
+            // Forget the dismissal once a read drops it or playback advances.
+            confirmedDismissals.values.removeAll { !displayed.hasProgressCard(it) }
+            val current = confirmedDismissals.values.fold(displayed) { sections, item ->
+                sections.withoutProgressCard(item)
+            }
             _uiState.update {
                 it.copy(
-                    sections = scoped.map { it.section }.visibleOnTv(),
+                    sections = current,
+                    membershipReadWitnesses = membershipWitnesses,
                     recommendedLoading = false,
-                    recommendedError = if (scoped.any { it.incomplete })
-                        "Some shelves could not be fully loaded for this media type. Retry or open Browse." else null,
+                    recommendedError = if (scoped.any { it.incomplete }) {
+                        UiText.Res(CommonR.string.library_error_someShelvesForType)
+                    } else {
+                        null
+                    },
                 )
             }
         }
@@ -764,7 +984,7 @@ class TvLibraryDetailViewModel(
                         it.copy(
                             browseLoading = false,
                             browseLoadingMore = false,
-                            browseError = result.message.ifBlank { "Failed to load library" },
+                            browseError = result.errorText(CommonR.string.library_error_loadLibrary),
                         )
                     }
                 }
@@ -774,7 +994,7 @@ class TvLibraryDetailViewModel(
                         it.copy(
                             browseLoading = false,
                             browseLoadingMore = false,
-                            browseError = "Network error: ${result.exception.message ?: "unknown"}",
+                            browseError = result.detailedErrorText(),
                         )
                     }
                 }
@@ -841,7 +1061,7 @@ class TvLibraryDetailViewModel(
                         it.copy(
                             audiobookGroupsLoading = false,
                             audiobookGroupsLoadingMore = false,
-                            audiobookGroupsError = result.message.ifBlank { "Failed to load audiobook groups" },
+                            audiobookGroupsError = result.errorText(CommonR.string.library_error_loadAudiobookGroups),
                         )
                     }
                 }
@@ -852,7 +1072,7 @@ class TvLibraryDetailViewModel(
                         it.copy(
                             audiobookGroupsLoading = false,
                             audiobookGroupsLoadingMore = false,
-                            audiobookGroupsError = "Network error: ${result.exception.message ?: "unknown"}",
+                            audiobookGroupsError = result.detailedErrorText(),
                         )
                     }
                 }
@@ -885,7 +1105,7 @@ class TvLibraryDetailViewModel(
                     _uiState.update {
                         it.copy(
                             collectionsLoading = false,
-                            collectionsError = result.message.ifBlank { "Failed to load collections" },
+                            collectionsError = result.errorText(CommonR.string.collections_error_loadCollections),
                         )
                     }
                 }
@@ -894,7 +1114,7 @@ class TvLibraryDetailViewModel(
                     _uiState.update {
                         it.copy(
                             collectionsLoading = false,
-                            collectionsError = "Network error: ${result.exception.message ?: "unknown"}",
+                            collectionsError = result.detailedErrorText(),
                         )
                     }
                 }
@@ -1011,21 +1231,30 @@ private val TvLibraryTab.audiobookCatalogField: String?
         else -> null
     }
 
-// Mirrors the server's per-field natural direction (tvOS `defaultOrder`):
-// name-like fields ascend, magnitude/recency fields descend.
-internal val TvLibrarySortOption.defaultOrder: String
-    get() = when (this) {
-        // Unused — these send no sort, so no order goes with them.
-        TvLibrarySortOption.CollectionOrder,
-        TvLibrarySortOption.ListOrder,
-        TvLibrarySortOption.Title,
-        TvLibrarySortOption.Author,
-        TvLibrarySortOption.Narrator,
-        TvLibrarySortOption.SeriesName -> "asc"
-        TvLibrarySortOption.DateAdded,
-        TvLibrarySortOption.ReleaseDate,
-        TvLibrarySortOption.Year,
-        TvLibrarySortOption.Rating,
-        TvLibrarySortOption.Runtime,
-        TvLibrarySortOption.Resolution -> "desc"
+private fun List<ResolvedSection>.mapCards(transform: (SectionItem) -> SectionItem): List<ResolvedSection> =
+    map { row -> row.copy(items = row.items.map(transform)) }
+
+private fun SectionItem.withWatched(watched: Boolean): SectionItem =
+    copy(userState = (userState ?: MediaItemUserState()).withPlayed(watched), positionSeconds = 0.0)
+
+private fun List<ResolvedSection>.hasProgressCard(item: SectionItem): Boolean = any { row ->
+    row.isTvProgressRow() && row.items.any {
+        it.contentId == item.contentId && it.progressUpdatedAt == item.progressUpdatedAt && it.seriesId == item.seriesId
     }
+}
+
+/** A video episode dismissal removes the show from every progress row. Books leave individually. */
+private fun List<ResolvedSection>.withoutProgressCard(item: SectionItem): List<ResolvedSection> {
+    val series = when {
+        item.type.trim().equals("series", ignoreCase = true) -> item.contentId
+        isEpisodeItemType(item.type) -> item.seriesId?.takeIf { it.isNotBlank() }
+        else -> null
+    }
+    return mapNotNull { row ->
+        if (!row.isTvProgressRow()) return@mapNotNull row
+        val kept = row.items.filterNot {
+            it.contentId == item.contentId || (series != null && (it.seriesId == series || it.contentId == series))
+        }
+        row.copy(items = kept, totalCount = if (row.showsWholeList) kept.size else row.totalCount).takeIf { it.hasCards }
+    }
+}

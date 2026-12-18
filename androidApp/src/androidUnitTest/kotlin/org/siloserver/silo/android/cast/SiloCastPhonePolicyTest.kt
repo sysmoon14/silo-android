@@ -8,12 +8,25 @@ import org.junit.Test
 import org.siloserver.silo.cast.SiloCastCloseReason
 import org.siloserver.silo.cast.SiloCastLaunchRequest
 import org.siloserver.silo.cast.SiloCastNowPlayingSummary
+import org.siloserver.silo.cast.SiloCastPlaybackState
 import org.siloserver.silo.cast.SiloCastPlaybackRequest
 import org.siloserver.silo.common.cast.SiloCastTarget
 
 /** The phone's rules for a TV that keeps several controllers (silo-apple SiloControlPhonePolicy). */
 class SiloCastPhonePolicyTest {
     private val target = SiloCastTarget(deviceId = "tv-1", name = "Living Room", host = "10.0.0.2", port = 4711, version = 2)
+    /** The catalog's English wording (cast.replace.*), as the app's resources give it. */
+    private object EnglishText : SiloCastReplaceText {
+        override val replace = "Replace"
+        override fun resolve(text: SiloCastText) = (text as SiloCastText.Verbatim).text
+        override fun playOn(tv: String) = "Play on $tv"
+        override fun tvIsPlaying(tv: String, title: String) = "$tv is playing $title. Playing this will stop it."
+        override fun someoneWatchingSomething(tv: String) = "Someone is watching something on $tv. Play yours instead?"
+        override fun someoneWatching(title: String, tv: String) = "Someone is watching $title on $tv. Play yours instead?"
+        override fun profileWatching(profile: String, title: String, tv: String) =
+            "$profile is watching $title on $tv. Play yours instead?"
+    }
+
     private val request = SiloCastLaunchRequest(
         serverId = "srv-1",
         playback = SiloCastPlaybackRequest(contentId = "miasma", startFromBeginning = true),
@@ -51,10 +64,10 @@ class SiloCastPhonePolicyTest {
             target,
             request,
             SiloCastNowPlayingSummary(contentId = "oak", title = "Oak Street", subtitle = "Season 1", profileName = "Alex"),
-            fallbackMessage = "Alex is watching Oak Street on this TV.",
+            fallbackMessage = SiloCastText.Verbatim("Alex is watching Oak Street on this TV."),
         )
-        assertEquals("Alex is watching Season 1 · Oak Street on Living Room. Play yours instead?", pending.message)
-        assertEquals("Replace", pending.confirmLabel)
+        assertEquals("Alex is watching Season 1 · Oak Street on Living Room. Play yours instead?", pending.message(EnglishText))
+        assertEquals("Replace", pending.confirmLabel(EnglishText))
         assertEquals(SiloCastReplaceConsent(contentId = "oak"), pending.consent)
         assertEquals(request, pending.request)
     }
@@ -63,10 +76,10 @@ class SiloCastPhonePolicyTest {
     fun aPromptWithoutAProfileNameOrSummaryStillReads() {
         assertEquals(
             "Someone is watching Oak Street on Living Room. Play yours instead?",
-            SiloCastReplacePrompt.tvMessage(SiloCastNowPlayingSummary(title = "Oak Street"), "Living Room", null),
+            SiloCastReplacePrompt.tvMessage(SiloCastNowPlayingSummary(title = "Oak Street"), "Living Room", null, EnglishText),
         )
-        val fallback = SiloCastReplacePrompt.fromTv(target, request, nowPlaying = null, fallbackMessage = "Taken.")
-        assertEquals("Taken.", fallback.message)
+        val fallback = SiloCastReplacePrompt.fromTv(target, request, nowPlaying = null, fallbackMessage = SiloCastText.Verbatim("Taken."))
+        assertEquals("Taken.", fallback.message(EnglishText))
         assertNull(fallback.consent.contentId)
     }
 
@@ -78,8 +91,8 @@ class SiloCastPhonePolicyTest {
         assertFalse(SiloCastReplacePrompt.replacesPlayingTitle("", "miasma"))
 
         val pending = SiloCastReplacePrompt.beforeSending(target, request, currentContentId = "oak", currentTitle = "Oak Street")
-        assertEquals("Living Room is playing Oak Street. Playing this will stop it.", pending.message)
-        assertEquals("Play on Living Room", pending.confirmLabel)
+        assertEquals("Living Room is playing Oak Street. Playing this will stop it.", pending.message(EnglishText))
+        assertEquals("Play on Living Room", pending.confirmLabel(EnglishText))
         assertEquals(SiloCastReplaceConsent(contentId = "oak"), pending.consent)
     }
 
@@ -96,5 +109,53 @@ class SiloCastPhonePolicyTest {
         tokens.store(null, tvId = "tv-1", serverId = "srv-1", profileId = "alex")
         tokens.store("", tvId = "tv-1", serverId = "srv-1", profileId = "alex")
         assertEquals("tok-1", tokens.token("tv-1", "srv-1", "alex"))
+    }
+
+    private val ready = SiloCastPlaybackState(
+        contentId = "previous", sessionId = "one", title = "Previous",
+        isPlaying = false, isLoading = false, isBuffering = false, currentTime = 0.0, duration = 100.0,
+        audioTracks = emptyList(), subtitleTracks = emptyList(), qualityOptions = emptyList(),
+        activeQualityId = "auto", isQualitySwitching = false, playbackSpeed = 1.0, videoGravity = "fit",
+        hdrEnabled = false, supportsVideoGravity = false, supportsHDRToggle = false,
+        volume = 1.0, isMuted = false, hasNextEpisode = true,
+    )
+
+    @Test
+    fun restartRejectsStaleFramesAndCanSettlePaused() {
+        val restart = SiloCastPendingLaunch("previous", isSent = true, replacingContentId = "previous", replacingSessionId = "one")
+        assertEquals(restart, restart.reconcile(ready))
+        val loading = requireNotNull(restart.reconcile(ready.copy(isLoading = true)))
+        assertTrue(loading.sawLoading)
+        assertNull(loading.reconcile(ready))
+        assertNull(restart.reconcile(ready.copy(sessionId = "two")))
+    }
+
+    @Test
+    fun retryIgnoresAnEchoOfTheOutgoingFailure() {
+        val failed = ready.copy(error = "Failed")
+        val retry = SiloCastPendingLaunch(
+            "previous", isSent = true, replacingContentId = "previous",
+            replacingSessionId = failed.sessionId, replacingError = failed.error,
+        )
+        for (launch in listOf(retry, retry.copy(contentId = "", isNextEpisode = true))) {
+            assertEquals(launch, launch.reconcile(failed))
+            assertNull(launch.reconcile(failed.copy(error = "New failure")))
+            assertNull(launch.reconcile(failed.copy(sessionId = "new")))
+        }
+    }
+
+    @Test
+    fun nextEpisodeLocksOntoIncomingTitleThroughBuffering() {
+        val next = SiloCastPendingLaunch("", isSent = true, replacingContentId = "previous", isNextEpisode = true)
+        assertEquals(next, next.reconcile(ready))
+        assertNull(next.reconcile(ready.copy(error = "Unable to start next episode")))
+        val incoming = ready.copy(contentId = "incoming", title = "Incoming")
+        val loading = requireNotNull(next.reconcile(incoming.copy(isBuffering = true)))
+        assertEquals("incoming", loading.contentId)
+        assertEquals(loading, loading.reconcile(ready))
+        assertNull(loading.reconcile(incoming))
+        assertNull(loading.reconcile(incoming.copy(isLoading = true, error = "Failed")))
+        val unsent = next.copy(isSent = false)
+        assertEquals(unsent, unsent.reconcile(incoming))
     }
 }

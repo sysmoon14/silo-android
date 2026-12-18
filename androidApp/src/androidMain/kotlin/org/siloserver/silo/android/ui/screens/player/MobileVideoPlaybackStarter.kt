@@ -1,9 +1,11 @@
 package org.siloserver.silo.android.ui.screens.player
 
+import org.siloserver.silo.common.R as CommonR
 import org.siloserver.silo.common.settings.reconcileStart
 import org.siloserver.silo.common.settings.audioResetToAutoPending
 import android.util.Log
 import org.siloserver.silo.common.network.ServerReachabilityMonitor
+import org.siloserver.silo.common.player.startBandwidthCapKbps
 import org.siloserver.silo.common.player.PlaybackCapabilityDetector
 import org.siloserver.silo.common.player.PlaybackNetworkEvidenceProvider
 import org.siloserver.silo.common.player.PlaybackSessionLifecycle
@@ -11,14 +13,16 @@ import org.siloserver.silo.common.player.PlaybackSessionManager
 import org.siloserver.silo.common.player.StartParams
 import org.siloserver.silo.common.player.TrackSelectionPresets
 import org.siloserver.silo.common.player.VideoSessionStartV3
+import org.siloserver.silo.common.player.networkTier
 import org.siloserver.silo.common.player.qualityPair
-import org.siloserver.silo.common.player.usesCellularQuality
 import org.siloserver.silo.common.player.video.VideoPlaybackStartRequest
 import org.siloserver.silo.common.player.video.VideoPlaybackStartResult
 import org.siloserver.silo.common.player.video.VideoPlaybackStarter
 import org.siloserver.silo.common.player.video.PlaybackDiagnosticsCode
 import org.siloserver.silo.common.player.video.resolvedPlaybackDelivery
+import org.siloserver.silo.common.player.video.SERVER_TERMINAL_FALLBACK_MESSAGE
 import org.siloserver.silo.common.player.video.serverTerminalUserMessage
+import org.siloserver.silo.common.player.video.terminalUserMessageRes
 import org.siloserver.silo.common.player.video.shouldReachServerForPlayback
 import org.siloserver.silo.common.settings.PlayerSettingsStore
 import org.siloserver.silo.common.settings.dolbyVisionPolicySnapshot
@@ -46,10 +50,14 @@ import org.siloserver.silo.repository.ProfileRepository
 import org.siloserver.silo.repository.port.LocalTrackSelection
 import org.siloserver.silo.repository.port.UserItemStatePort
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import org.siloserver.silo.model.profile.ActiveProfileStore
+import org.siloserver.silo.common.player.launchMediaPrewarm
 
 internal data class MobileVideoSessionAllocation(
     val fileId: Int,
@@ -158,6 +166,10 @@ internal class MobileVideoPlaybackStarter(
     private val networkEvidenceProvider: PlaybackNetworkEvidenceProvider = PlaybackNetworkEvidenceProvider.None,
     /** Lays a series subtitle choice that has not landed yet over the server's answer. */
     private val seriesTrackChoiceWriter: org.siloserver.silo.common.settings.SeriesTrackChoiceWriter? = null,
+    /** Optional in-memory active profile, used when the live `/profiles` read fails. */
+    private val activeProfileStore: ActiveProfileStore? = null,
+    /** Optional media OkHttp client to pre-warm idle TCP/TLS sockets in parallel with start. */
+    private val mediaTransportClient: okhttp3.OkHttpClient? = null,
 ) : VideoPlaybackStarter {
 
     private suspend fun subtitleResetToAuto(detail: WatchDetail): Boolean {
@@ -165,6 +177,7 @@ internal class MobileVideoPlaybackStarter(
         return seriesTrackChoiceWriter?.subtitleResetToAuto(key) == true
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     override suspend fun start(request: VideoPlaybackStartRequest): VideoPlaybackStartResult {
         // Pre-play gate: don't launch a doomed server session when the origin is
         // unreachable (issue #33). Playable local downloads are already served by
@@ -174,7 +187,7 @@ internal class MobileVideoPlaybackStarter(
             return VideoPlaybackStartResult.ServerUnreachable(request.contentId)
         }
         val expectedMetadataOwner = catalogRepository.captureWatchAuthority()
-            ?: return failure(request.contentId, "identity_unavailable: Playback metadata needs an authenticated profile.", diagnosticsCode = PlaybackDiagnosticsCode.NOT_AUTHENTICATED)
+            ?: return failure(request.contentId, MobilePlayerStartErrors.IDENTITY_UNAVAILABLE + MobilePlayerStartErrors.METADATA_NEEDS_PROFILE, diagnosticsCode = PlaybackDiagnosticsCode.NOT_AUTHENTICATED)
         suspend fun ownerCurrent(): Boolean {
             val valid = catalogRepository.isWatchAuthorityCurrent(expectedMetadataOwner)
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -184,9 +197,37 @@ internal class MobileVideoPlaybackStarter(
         var allocatedButUnpublishedSessionId: String? = null
         var lifecycleAdopted = false
         return try {
+            // Beside /watch and admission: the player pool keeps its own
+            // sockets, which age out while the user browses.
+            mediaTransportClient?.let { client ->
+                launchMediaPrewarm(client = client, originUrl = expectedMetadataOwner.serverUrl)
+            }
             var audioResetToAuto = false
             val landedBefore = seriesTrackChoiceWriter?.landedWrites ?: 0L
-            val watchDetail = when (val r = catalogRepository.getWatchDetail(request.contentId, expectedMetadataOwner, request.libraryId)) {
+            val activeProfileIdHint = profileRepository.getActiveProfileId()
+            val cachedProfile = activeProfileIdHint?.let { id ->
+                activeProfileStore?.activeProfile?.value?.takeIf { it.id == id }
+            }
+            val (watchResult, activeProfile, dolbyVision, precomputedCapabilities) = coroutineScope {
+                val watchDeferred = async {
+                    catalogRepository.getWatchDetail(request.contentId, expectedMetadataOwner, request.libraryId)
+                }
+                // Fresh every start: the profile's language and subtitle
+                // preferences may have been edited on another client. It runs
+                // beside /watch, so the cached copy is only a fallback.
+                val profileDeferred = async {
+                    profileRepository.getActiveProfile() ?: cachedProfile
+                }
+                val capsDeferred = async {
+                    val dv = playerSettingsStore.dolbyVisionPolicySnapshot()
+                    val caps = request.recoveryStartParams?.capabilities
+                        ?: capabilityDetector.detect(dolbyVision = dv)
+                    dv to caps
+                }
+                val (dv, caps) = capsDeferred.await()
+                Quad(watchDeferred.await(), profileDeferred.await(), dv, caps)
+            }
+            val watchDetail = when (val r = watchResult) {
                 is ApiResult.Success -> {
                     // An Auto set here and not landed: checked before and after
                     // the flush, which can land it after its overlay is taken.
@@ -201,12 +242,12 @@ internal class MobileVideoPlaybackStarter(
                 }
                 is ApiResult.Error -> return failure(
                     request.contentId,
-                    "Failed to load content: ${r.message}",
+                    MobilePlayerStartErrors.LOAD_FAILED_PREFIX + r.message,
                     diagnosticsCode = PlaybackDiagnosticsCode.CATALOG,
                 )
                 is ApiResult.NetworkError -> return failure(
                     request.contentId,
-                    "Network error: ${r.exception.message}",
+                    MobilePlayerStartErrors.NETWORK_PREFIX + r.exception.message,
                     r.exception,
                     PlaybackDiagnosticsCode.NETWORK,
                 )
@@ -214,7 +255,7 @@ internal class MobileVideoPlaybackStarter(
             if (watchDetail.versions.isEmpty()) {
                 return failure(
                     request.contentId,
-                    "No playable versions available",
+                    MobilePlayerStartErrors.NO_VERSIONS,
                     diagnosticsCode = PlaybackDiagnosticsCode.NO_VERSIONS,
                 )
             }
@@ -239,7 +280,7 @@ internal class MobileVideoPlaybackStarter(
             // quality picked in the player or named by the route replaces only
             // the resolution.
             val qualityPair = playerSettingsStore.qualityPair(
-                cellular = networkEvidenceProvider.snapshot().usesCellularQuality,
+                tier = networkEvidenceProvider.snapshot().networkTier,
             )
             // Never "original" for video: older servers read it as never convert.
             val preferredQuality = videoQualityPreference(
@@ -256,7 +297,7 @@ internal class MobileVideoPlaybackStarter(
             // nothing on the playback path reads the stored setting — so
             // sending the resolution alone lets a capped preset ("1080p Low")
             // stream at the bandwidth the user explicitly declined.
-            val maxBitrateKbps = qualityPair.bandwidthCapKbps
+            val savedMaxBitrateKbps = qualityPair.bandwidthCapKbps
             val configuredAudioLanguage = playerSettingsStore.audioLanguageFlow
                 .first().ifBlank { null }
             val room = request.room
@@ -265,7 +306,7 @@ internal class MobileVideoPlaybackStarter(
                 watchDetail.versions.firstOrNull { it.fileId == room.fileId }
                     ?: return failure(
                         request.contentId,
-                        "The Watch Party's version of this title isn't available to this profile.",
+                        MobilePlayerStartErrors.WATCH_PARTY_VERSION_UNAVAILABLE,
                         diagnosticsCode = PlaybackDiagnosticsCode.NO_VERSIONS,
                     )
             } else {
@@ -275,6 +316,7 @@ internal class MobileVideoPlaybackStarter(
                         watchDetail.versions,
                         watchDetail.userData?.lastFileId,
                         preferredQuality,
+                        watchDetail.playbackVariants,
                     ).let { selected ->
                         // A start from the beginning opens a multi-part item at its first part.
                         if (org.siloserver.silo.model.playback.isExplicitStartOver(request.resumePositionOverride)) {
@@ -317,24 +359,24 @@ internal class MobileVideoPlaybackStarter(
             } else {
                 null
             }
-            val activeProfile = profileRepository.getActiveProfile()
-            val profileId = activeProfile?.id ?: profileRepository.getActiveProfileId()
+            val profileId = activeProfile?.id ?: activeProfileIdHint ?: profileRepository.getActiveProfileId()
                 ?: return failure(
                     request.contentId,
-                    "No active profile selected",
+                    MobilePlayerStartErrors.NO_PROFILE,
                     diagnosticsCode = PlaybackDiagnosticsCode.NO_ACTIVE_PROFILE,
                 )
-            val preferredAudioLanguage = configuredAudioLanguage
-                ?: activeProfile?.language.orNullIfBlank()
+            // The server knows the item's original language, so the phone leaves that choice to it.
+            val preferredAudioLanguage = TrackSelectionPresets.effectivePreferredAudioLanguage(
+                settingsLanguage = configuredAudioLanguage,
+                profileLanguage = activeProfile?.language,
+            )
             val accessToken = playbackSessionManager.getAccessToken()
                 ?: return failure(
                     request.contentId,
-                    "Not authenticated",
+                    MobilePlayerStartErrors.NOT_AUTHENTICATED,
                     diagnosticsCode = PlaybackDiagnosticsCode.NOT_AUTHENTICATED,
                 )
-            val dolbyVision = playerSettingsStore.dolbyVisionPolicySnapshot()
-            val capabilities = request.recoveryStartParams?.capabilities
-                ?: capabilityDetector.detect(dolbyVision = dolbyVision)
+            val capabilities = precomputedCapabilities
             val playbackContext = request.recoveryStartParams?.clientPlaybackContext
                 ?: capabilityDetector.detectPlaybackContext(
                     formFactor = "mobile",
@@ -379,9 +421,16 @@ internal class MobileVideoPlaybackStarter(
             )
 
             if (!ownerCurrent() || profileId != expectedMetadataOwner.profileId || serverUrl != expectedMetadataOwner.serverUrl)
-                return failure(request.contentId, "identity_changed: The metadata viewer changed before playback admission.", diagnosticsCode = PlaybackDiagnosticsCode.START_REQUEST)
+                return failure(request.contentId, MobilePlayerStartErrors.IDENTITY_CHANGED + MobilePlayerStartErrors.VIEWER_CHANGED_BEFORE_ADMISSION, diagnosticsCode = PlaybackDiagnosticsCode.START_REQUEST)
             // Watch Party playback stays on the saved address, admission included.
             val allowsLocalRoute = request.roomId.isNullOrBlank() && room == null
+            // A rung picked in the player on this file keeps the cap that pick played at.
+            val maxBitrateKbps = startBandwidthCapKbps(
+                quality = playbackQualityIntent,
+                fileId = version.fileId,
+                picked = request.pickedQuality,
+                saved = savedMaxBitrateKbps,
+            )
             val v3Start = when (
                 val r = sessionAllocator?.allocate(
                     MobileVideoSessionAllocation(
@@ -411,17 +460,19 @@ internal class MobileVideoPlaybackStarter(
                     expectedMetadataOwner = expectedMetadataOwner,
                     allowAlternateVersions = allowAlternateVersions,
                     allowsLocalRoute = allowsLocalRoute,
+                    pausedTimeout = true,
+                    watchPartyPreparation = room?.preparation,
                 )
             ) {
                 is ApiResult.Success -> r.data
                 is ApiResult.Error -> return failure(
                     request.contentId,
-                    "Failed to start playback: ${r.message}",
+                    MobilePlayerStartErrors.START_FAILED_PREFIX + r.message,
                     diagnosticsCode = PlaybackDiagnosticsCode.START_REQUEST,
                 )
                 is ApiResult.NetworkError -> return failure(
                     request.contentId,
-                    "Network error: ${r.exception.message}",
+                    MobilePlayerStartErrors.NETWORK_PREFIX + r.exception.message,
                     r.exception,
                     PlaybackDiagnosticsCode.NETWORK,
                 )
@@ -433,10 +484,11 @@ internal class MobileVideoPlaybackStarter(
                     serverTerminalUserMessage(v3Start.message),
                     diagnosticsCode = PlaybackDiagnosticsCode.serverTerminal(v3Start.reason),
                     terminalReason = v3Start.reason,
+                    messageRes = terminalUserMessageRes(v3Start),
                 )
                 VideoSessionStartV3.ServerUpgradeRequired -> return failure(
                     request.contentId,
-                    "This Silo server must be updated to support the Media3 playback protocol.",
+                    MobilePlayerStartErrors.SERVER_UPGRADE_MEDIA3,
                     diagnosticsCode = PlaybackDiagnosticsCode.SERVER_UPGRADE_REQUIRED,
                 )
             }
@@ -446,7 +498,7 @@ internal class MobileVideoPlaybackStarter(
             if (!ownerCurrent()) {
                 stopAllocatedButUnpublishedSession(allocatedButUnpublishedSessionId)
                 allocatedButUnpublishedSessionId = null
-                return failure(request.contentId, "identity_changed: The metadata viewer changed after playback admission.", diagnosticsCode = PlaybackDiagnosticsCode.START_REQUEST)
+                return failure(request.contentId, MobilePlayerStartErrors.IDENTITY_CHANGED + MobilePlayerStartErrors.VIEWER_CHANGED_AFTER_ADMISSION, diagnosticsCode = PlaybackDiagnosticsCode.START_REQUEST)
             }
             val effectiveFileId = resolved.mediaFileId.takeIf { it > 0 }
                 ?: readyV3.plan.effectiveMediaFileId
@@ -456,7 +508,7 @@ internal class MobileVideoPlaybackStarter(
                 allocatedButUnpublishedSessionId = null
                 return failure(
                     request.contentId,
-                    "The server offered a different version than the Watch Party's.",
+                    MobilePlayerStartErrors.WATCH_PARTY_VERSION_MISMATCH,
                     diagnosticsCode = PlaybackDiagnosticsCode.START_REQUEST,
                 )
             }
@@ -465,6 +517,13 @@ internal class MobileVideoPlaybackStarter(
             val resolvedStreamUrl = resolved.playbackPlan?.stream?.url
                 ?.takeIf { it.isNotBlank() }
                 ?: resolved.streamUrl
+            mediaTransportClient?.let { client ->
+                if ((resolvedStreamUrl.startsWith("http://") || resolvedStreamUrl.startsWith("https://")) &&
+                    !org.siloserver.silo.network.isSameHttpOrigin(serverUrl, resolvedStreamUrl)
+                ) {
+                    launchMediaPrewarm(client = client, originUrl = resolvedStreamUrl, path = "/", useHead = true)
+                }
+            }
 
             // V3 distinguishes full movie time from the mounted player time.
             // In particular, a copy-mode HLS stream may begin at movie time
@@ -487,6 +546,7 @@ internal class MobileVideoPlaybackStarter(
                     ?: readyV3.plan.resolvedSelectedSubtitleIndex(),
                 qualityPreference = carriedQuality,
                 startPosition = sourceStartPos,
+                preparingParty = room?.preparation != null,
                 clientPlaybackContext = readyV3.clientPlaybackContext,
                 allowAlternateVersions = allowAlternateVersions,
             )
@@ -512,7 +572,7 @@ internal class MobileVideoPlaybackStarter(
                 allocatedButUnpublishedSessionId = null
                 return failure(
                     request.contentId,
-                    "Playback start was superseded.",
+                    MobilePlayerStartErrors.SUPERSEDED,
                     diagnosticsCode = PlaybackDiagnosticsCode.START_REQUEST,
                 )
             }
@@ -521,7 +581,7 @@ internal class MobileVideoPlaybackStarter(
             if (!ownerCurrent()) {
                 stopAllocatedButUnpublishedSession(allocatedButUnpublishedSessionId, lifecycleAdopted)
                 allocatedButUnpublishedSessionId = null
-                return failure(request.contentId, "identity_changed: The metadata viewer changed during playback adoption.", diagnosticsCode = PlaybackDiagnosticsCode.START_REQUEST)
+                return failure(request.contentId, MobilePlayerStartErrors.IDENTITY_CHANGED + MobilePlayerStartErrors.VIEWER_CHANGED_DURING_ADOPTION, diagnosticsCode = PlaybackDiagnosticsCode.START_REQUEST)
             }
             val result = VideoPlaybackStartResult.Ready(
                 contentId = request.contentId,
@@ -591,6 +651,7 @@ internal class MobileVideoPlaybackStarter(
                 seriesTitle = watchDetail.seriesTitle,
                 seasonNumber = watchDetail.seasonNumber,
                 episodeNumber = watchDetail.episodeNumber,
+                watchDetail = watchDetail,
             )
             allocatedButUnpublishedSessionId = null
             result
@@ -600,7 +661,7 @@ internal class MobileVideoPlaybackStarter(
         } catch (e: Exception) {
             stopAllocatedButUnpublishedSession(allocatedButUnpublishedSessionId, lifecycleAdopted)
             Log.e(TAG, "Error loading content", e)
-            failure(request.contentId, "Unexpected error: ${e.message}", e, PlaybackDiagnosticsCode.UNEXPECTED)
+            failure(request.contentId, MobilePlayerStartErrors.UNEXPECTED_PREFIX + e.message, e, PlaybackDiagnosticsCode.UNEXPECTED)
         }
     }
 
@@ -623,6 +684,7 @@ internal class MobileVideoPlaybackStarter(
         cause: Throwable? = null,
         diagnosticsCode: PlaybackDiagnosticsCode? = null,
         terminalReason: String? = null,
+        @androidx.annotation.StringRes messageRes: Int? = null,
     ): VideoPlaybackStartResult.Error {
         // Log the throwable here instead of stashing it on the (unread) result —
         // the message already carries the human-facing detail.
@@ -632,6 +694,7 @@ internal class MobileVideoPlaybackStarter(
             message = message,
             diagnosticsCode = diagnosticsCode,
             terminalReason = terminalReason,
+            messageRes = messageRes,
         )
     }
 
@@ -644,7 +707,67 @@ internal class MobileVideoPlaybackStarter(
         }
     }
 
+    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
     private companion object {
         const val TAG = "MobileVideoPlaybackStarter"
+    }
+}
+
+/**
+ * The starter's failure messages. They travel as English text through the
+ * shared start result; [message] turns them back into catalog messages for
+ * the error screen, and passes anything else (a server's message) through.
+ */
+internal object MobilePlayerStartErrors {
+    // Codes some messages start with, shown as written.
+    const val IDENTITY_UNAVAILABLE = "identity_unavailable: "
+    const val IDENTITY_CHANGED = "identity_changed: "
+
+    const val METADATA_NEEDS_PROFILE = "Playback metadata needs an authenticated profile."
+    const val NO_VERSIONS = "No playable versions available"
+    const val WATCH_PARTY_VERSION_UNAVAILABLE = "The Watch Party's version of this title isn't available to this profile."
+    const val NO_PROFILE = "No active profile selected"
+    const val NOT_AUTHENTICATED = "Not authenticated"
+    const val VIEWER_CHANGED_BEFORE_ADMISSION = "The metadata viewer changed before playback admission."
+    const val SERVER_UPGRADE_MEDIA3 = "This Silo server must be updated to support the Media3 playback protocol."
+    const val VIEWER_CHANGED_AFTER_ADMISSION = "The metadata viewer changed after playback admission."
+    const val WATCH_PARTY_VERSION_MISMATCH = "The server offered a different version than the Watch Party's."
+    const val SUPERSEDED = "Playback start was superseded."
+    const val VIEWER_CHANGED_DURING_ADOPTION = "The metadata viewer changed during playback adoption."
+    const val LOAD_FAILED_PREFIX = "Failed to load content: "
+    const val NETWORK_PREFIX = "Network error: "
+    const val START_FAILED_PREFIX = "Failed to start playback: "
+    const val UNEXPECTED_PREFIX = "Unexpected error: "
+
+    private val fixed = mapOf(
+        METADATA_NEEDS_PROFILE to CommonR.string.player_error_metadataNeedsProfile,
+        NO_VERSIONS to CommonR.string.player_error_noVersions,
+        WATCH_PARTY_VERSION_UNAVAILABLE to CommonR.string.player_watchParty_versionUnavailable,
+        NO_PROFILE to CommonR.string.player_error_noProfile,
+        NOT_AUTHENTICATED to CommonR.string.player_error_notAuthenticated,
+        VIEWER_CHANGED_BEFORE_ADMISSION to CommonR.string.player_error_viewerChangedBeforeAdmission,
+        SERVER_UPGRADE_MEDIA3 to CommonR.string.player_error_serverUpgradeMedia3,
+        VIEWER_CHANGED_AFTER_ADMISSION to CommonR.string.player_error_viewerChangedAfterAdmission,
+        WATCH_PARTY_VERSION_MISMATCH to CommonR.string.player_watchParty_versionMismatch,
+        SUPERSEDED to CommonR.string.player_error_superseded,
+        SERVER_TERMINAL_FALLBACK_MESSAGE to CommonR.string.player_error_playbackUnavailable,
+        VIEWER_CHANGED_DURING_ADOPTION to CommonR.string.player_error_viewerChangedDuringAdoption,
+    )
+    private val prefixed = listOf(
+        LOAD_FAILED_PREFIX to CommonR.string.player_error_loadFailed,
+        NETWORK_PREFIX to CommonR.string.player_error_network,
+        START_FAILED_PREFIX to CommonR.string.player_error_startFailed,
+        UNEXPECTED_PREFIX to CommonR.string.player_error_unexpected,
+    )
+
+    fun message(text: String): PlayerMessage {
+        val code = listOf(IDENTITY_UNAVAILABLE, IDENTITY_CHANGED).firstOrNull(text::startsWith)
+        val body = code?.let { text.removePrefix(it) } ?: text
+        val res = fixed[body]?.let { PlayerMessage.Res(it) }
+            ?: prefixed.firstOrNull { (prefix, _) -> body.startsWith(prefix) }
+                ?.let { (prefix, id) -> PlayerMessage.Res(id, listOf(body.removePrefix(prefix))) }
+            ?: return PlayerMessage.Raw(text)
+        return if (code != null) PlayerMessage.Coded(code, res) else res
     }
 }

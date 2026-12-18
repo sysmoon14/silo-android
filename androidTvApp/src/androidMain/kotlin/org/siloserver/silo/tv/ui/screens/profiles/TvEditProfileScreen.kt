@@ -8,6 +8,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import org.siloserver.silo.common.R as CommonR
+import org.siloserver.silo.common.i18n.text
+import org.siloserver.silo.tv.ui.components.TvErrorScreen
 import org.siloserver.silo.tv.ui.components.TvLoadingScreen
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
@@ -46,33 +50,38 @@ fun TvEditProfileScreen(
         return
     }
 
+    val requestsAllowedSupported = state.requestsAllowedSupported
+    if (requestsAllowedSupported == null) {
+        TvErrorScreen(
+            message = state.error?.text() ?: stringResource(CommonR.string.profiles_error_loadOne),
+            onRetry = viewModel::loadProfile,
+        )
+        return
+    }
+
     TvProfileForm(
         state = TvProfileFormState(
-            title = "Edit Profile",
-            subtitle = "Pick a look and update this profile.",
+            title = stringResource(CommonR.string.profiles_edit_title),
+            subtitle = stringResource(CommonR.string.profiles_edit_subtitle),
             name = state.name,
             selectedAvatar = state.selectedAvatar,
+            farmAvatarsSupported = state.farmAvatarsSupported,
             selectedAvatarUrl = state.selectedAvatarUrl,
-            avatarStyleId = state.avatarStyleId,
-            selectedAvatarSeed = state.selectedAvatarSeed,
-            avatarBatch = state.avatarBatch,
             access = state.access,
             libraries = state.libraries,
             pinEnabled = state.pinEnabled,
             pin = state.pin,
             qualityPreference = state.qualityPreference,
             subtitleMode = state.subtitleMode,
-            pinHelper = "New 4-Digit PIN (leave blank to keep)",
-            submitLabel = "Save Changes",
+            requestsAllowedSupported = requestsAllowedSupported,
+            pinHelper = stringResource(CommonR.string.profiles_edit_pinHintTv),
+            submitLabel = stringResource(CommonR.string.profiles_edit_save),
             isSubmitting = state.isSaving,
-            error = state.error,
+            error = state.error?.text(),
         ),
         callbacks = TvProfileFormCallbacks(
             onNameChanged = viewModel::onNameChanged,
             onAvatarSelected = viewModel::onAvatarSelected,
-            onAvatarStyleSelected = viewModel::onAvatarStyleSelected,
-            onAvatarPresetSelected = viewModel::onAvatarPresetSelected,
-            onAvatarShuffle = viewModel::onAvatarShuffle,
             onChildToggled = viewModel::onChildToggled,
             onContentRatingSelected = viewModel::onContentRatingSelected,
             onLibraryRestrictionsToggled = viewModel::onLibraryRestrictionsToggled,
@@ -82,6 +91,7 @@ fun TvEditProfileScreen(
             onPinChanged = viewModel::onPinChanged,
             onQualitySelected = viewModel::onQualitySelected,
             onSubtitleModeSelected = viewModel::onSubtitleModeSelected,
+            onRequestsAllowedToggled = viewModel::onRequestsAllowedToggled,
             onSubmit = viewModel::onSaveClick,
         ),
     )

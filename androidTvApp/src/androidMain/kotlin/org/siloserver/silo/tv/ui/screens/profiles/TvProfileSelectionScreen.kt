@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.filled.Add
@@ -48,11 +50,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,6 +67,9 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import org.koin.compose.viewmodel.koinViewModel
+import org.siloserver.silo.common.R as CommonR
+import org.siloserver.silo.common.i18n.stringResourceWithNames
+import org.siloserver.silo.common.i18n.text
 import org.siloserver.silo.common.ui.marquee.MarqueeColors
 import org.siloserver.silo.common.ui.marquee.MarqueeProfileAvatar
 import org.siloserver.silo.common.ui.marquee.MarqueeScene
@@ -203,7 +210,7 @@ fun TvProfileSelectionScreen(
         // pick, and nothing hidden left for the remote to press.
         state.openingOnlyProfile -> MarqueeScrim(MarqueeScrimStyle.Ambient)
         state.error != null && state.profiles.isEmpty() -> TvErrorScreen(
-            message = state.error!!,
+            message = state.error!!.text(),
             onRetry = viewModel::loadProfiles,
         )
         else -> {
@@ -220,9 +227,10 @@ fun TvProfileSelectionScreen(
                         .fillMaxSize()
                         .padding(vertical = 30.dp),
                 ) {
-                    Spacer(Modifier.weight(1f))
+                    val multipleRows = state.profiles.size + 1 > ProfileGridColumns
+                    if (!multipleRows) Spacer(Modifier.weight(1f))
                     Text(
-                        text = "Who's watching?",
+                        text = stringResource(CommonR.string.profiles_headline),
                         fontSize = 32.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = (-0.8).sp,
@@ -231,14 +239,14 @@ fun TvProfileSelectionScreen(
                     )
                     // Keeps its height while the account loads so the picker doesn't shift.
                     Text(
-                        text = state.accountName?.let { "Signed in as $it" } ?: " ",
+                        text = state.accountName?.let { stringResourceWithNames(CommonR.string.profiles_signedInAs, it) } ?: " ",
                         fontSize = 14.sp,
                         color = MarqueeColors.InkSecondary,
                         maxLines = 1,
                         modifier = Modifier.padding(top = 7.dp),
                     )
 
-                    Spacer(modifier = Modifier.height(36.dp))
+                    Spacer(modifier = Modifier.height(if (multipleRows) 12.dp else 36.dp))
 
                     // The screen reloads on every resume, so re-anchoring on
                     // the first tile overrode the viewer's position on every
@@ -287,6 +295,7 @@ fun TvProfileSelectionScreen(
                         if (result == TvObservedFocusResult.Focused) hasAnchored = true
                     }
                     ProfileTileGrid(
+                        modifier = if (multipleRows) Modifier.weight(1f) else Modifier,
                         profiles = state.profiles,
                         isManageMode = state.isManageMode,
                         focusRequesterFor = { id -> tileFocusRequesters.getOrPut(id) { FocusRequester() } },
@@ -299,13 +308,13 @@ fun TvProfileSelectionScreen(
 
                     if (state.error != null) {
                         Text(
-                            text = state.error!!,
+                            text = state.error!!.text(),
                             fontSize = 14.sp,
                             color = MarqueeColors.Error,
                             modifier = Modifier.padding(top = 18.dp),
                         )
                     }
-                    Spacer(Modifier.weight(1f))
+                    if (multipleRows) Spacer(Modifier.height(12.dp)) else Spacer(Modifier.weight(1f))
                     // Full width, so Down from any avatar column finds the row.
                     Row(
                         modifier = Modifier.fillMaxWidth().focusGroup(),
@@ -313,7 +322,7 @@ fun TvProfileSelectionScreen(
                     ) {
                         if (state.canManageProfiles) {
                             TvMarqueeButton(
-                                text = if (state.isManageMode) "Done" else "Manage",
+                                text = stringResource(if (state.isManageMode) CommonR.string.common_done else CommonR.string.profiles_manage),
                                 onClick = viewModel::toggleManageMode,
                                 kind = TvMarqueeButtonKind.Glass,
                                 compact = true,
@@ -322,14 +331,14 @@ fun TvProfileSelectionScreen(
                         }
                         // Where "Change server" was: other accounts and servers.
                         TvMarqueeButton(
-                            text = "Change account",
+                            text = stringResource(CommonR.string.profiles_changeAccount),
                             onClick = viewModel::onChangeAccount,
                             kind = TvMarqueeButtonKind.Glass,
                             compact = true,
                             icon = Icons.Outlined.SwitchAccount,
                         )
                         TvMarqueeButton(
-                            text = "Sign out",
+                            text = stringResource(CommonR.string.common_signOut),
                             onClick = { showSignOutDialog = true },
                             kind = TvMarqueeButtonKind.Glass,
                             compact = true,
@@ -355,26 +364,26 @@ fun TvProfileSelectionScreen(
     // manage it), another account, or another server.
     if (state.showAddChoice) {
         TvChoiceSheet(
-            title = "Add",
+            title = stringResource(CommonR.string.profiles_addChoice_title),
             choices = listOfNotNull(
                 TvChoice(
                     key = "profile",
-                    title = "Add a profile",
-                    detail = "For someone else on this account",
+                    title = stringResource(CommonR.string.profiles_addChoice_profile),
+                    detail = stringResource(CommonR.string.profiles_addChoice_profileDetail),
                     icon = Icons.Filled.Add,
                     onClick = viewModel::onAddProfileChosen,
                 ).takeIf { state.canManageProfiles },
                 TvChoice(
                     key = "account",
-                    title = "Add an account",
-                    detail = "Sign in to another account on a saved server",
+                    title = stringResource(CommonR.string.profiles_addChoice_account),
+                    detail = stringResource(CommonR.string.profiles_addChoice_accountDetail),
                     icon = Icons.Outlined.PersonAdd,
                     onClick = viewModel::onAddAccountChosen,
                 ),
                 TvChoice(
                     key = "server",
-                    title = "Add a server",
-                    detail = "Connect this TV to another Silo server",
+                    title = stringResource(CommonR.string.profiles_addChoice_server),
+                    detail = stringResource(CommonR.string.profiles_addChoice_serverDetailTv),
                     icon = Icons.Outlined.Dns,
                     onClick = viewModel::onAddServerChosen,
                 ),
@@ -389,9 +398,9 @@ fun TvProfileSelectionScreen(
     if (pinProfile != null) {
         TvPinEntryDialog(
             profile = pinProfile,
-            errorMessage = state.pinError,
+            errorMessage = state.pinError?.text(),
             isVerifying = state.isVerifyingPin,
-            prompt = if (state.pinForManagement) "Enter this PIN to manage profiles" else "Enter your PIN",
+            prompt = stringResource(if (state.pinForManagement) CommonR.string.pin_prompt_manage else CommonR.string.pin_prompt),
             onPinEntered = viewModel::onPinEntered,
             onDismiss = { viewModel.onPinDialogDismissed() },
         )
@@ -403,14 +412,13 @@ fun TvProfileSelectionScreen(
     val rememberOffer = state.rememberOffer
     if (rememberOffer != null) {
         TvDialog(
-            title = "Open ${rememberOffer.name} automatically?",
-            message = "Silo can skip Who's Watching and open this profile when it starts on this TV. " +
-                "You can change this later in Settings > General > Profile Selection.",
+            title = stringResourceWithNames(CommonR.string.launch_offer_title, rememberOffer.name),
+            message = stringResource(CommonR.string.profiles_rememberOffer_body),
             onDismissRequest = { viewModel.answerRememberOffer(remember = false) },
             actions = listOf(
-                TvDialogAction(label = "Ask Every Time", onClick = { viewModel.answerRememberOffer(remember = false) }),
+                TvDialogAction(label = stringResource(CommonR.string.launch_offer_ask), onClick = { viewModel.answerRememberOffer(remember = false) }),
                 TvDialogAction(
-                    label = "Remember",
+                    label = stringResource(CommonR.string.launch_offer_remember),
                     onClick = { viewModel.answerRememberOffer(remember = true) },
                     style = TvDialogActionStyle.Primary,
                 ),
@@ -423,17 +431,17 @@ fun TvProfileSelectionScreen(
     val deleteCandidate = state.deleteCandidate
     if (deleteCandidate != null) {
         TvOptionDialog(
-            title = "Delete ${deleteCandidate.name}?",
+            title = stringResourceWithNames(CommonR.string.profiles_delete_confirmTitle, deleteCandidate.name),
             options = listOf(
                 TvDialogOption(
                     key = "delete",
-                    title = "Delete profile",
-                    subtitle = "This cannot be undone.",
+                    title = stringResource(CommonR.string.profiles_delete_option),
+                    subtitle = stringResource(CommonR.string.profiles_delete_cannotUndo),
                     onClick = { viewModel.confirmDelete() },
                 ),
                 TvDialogOption(
                     key = "cancel",
-                    title = "Cancel",
+                    title = stringResource(CommonR.string.common_cancel),
                     onClick = { viewModel.dismissDelete() },
                 ),
             ),
@@ -445,6 +453,7 @@ fun TvProfileSelectionScreen(
 /** The open account's profiles, up to six columns, then Add. */
 @Composable
 private fun ProfileTileGrid(
+    modifier: Modifier,
     profiles: List<Profile>,
     isManageMode: Boolean,
     focusRequesterFor: (String) -> FocusRequester,
@@ -458,8 +467,14 @@ private fun ProfileTileGrid(
 ) {
     val itemCount = profiles.size + 1
     val rowCount = (itemCount + ProfileGridColumns - 1) / ProfileGridColumns
+    // A scrolling viewport clips the focus animation. Reserve space inside
+    // that viewport for the enlarged avatar and ring at both ends.
+    val scrolling = if (rowCount > 1) {
+        Modifier.verticalScroll(rememberScrollState()).padding(vertical = 20.dp)
+    } else Modifier
     Column(
-        modifier = Modifier
+        modifier = modifier
+            .then(scrolling)
             .focusGroup()
             .onFocusChanged { if (!it.hasFocus) onProfileFocused(null) },
         verticalArrangement = Arrangement.spacedBy(30.dp),
@@ -491,7 +506,7 @@ private fun ProfileTileGrid(
                         } else {
                             TvAddTile(
                                 // Manage mode adds a profile to this account, as before.
-                                label = if (isManageMode) "Add profile" else "Add",
+                                label = stringResource(if (isManageMode) CommonR.string.profiles_addProfile else CommonR.string.profiles_add),
                                 onClick = onAdd,
                                 modifier = Modifier
                                     .focusRequester(focusRequesterFor(AddTileKey))
@@ -529,6 +544,9 @@ private fun TvProfileTile(
     var focused by remember { mutableStateOf(false) }
     val reduceMotion = rememberReduceMotion()
     val scale by animateFloatAsState(if (focused && !reduceMotion) 1.12f else 1f, label = "tvProfileTileScale")
+    val pinProtected = stringResource(CommonR.string.profiles_pinProtected)
+    val kidsProfile = stringResource(CommonR.string.profiles_kidsProfile)
+    val editing = stringResource(CommonR.string.profiles_tile_edit)
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             modifier = modifier
@@ -542,9 +560,9 @@ private fun TvProfileTile(
                 .semantics {
                     contentDescription = profile.name
                     stateDescription = listOfNotNull(
-                        "PIN protected".takeIf { profile.hasPin },
-                        "Kids profile".takeIf { profile.isChild },
-                        "Edit".takeIf { manageMode },
+                        pinProtected.takeIf { profile.hasPin },
+                        kidsProfile.takeIf { profile.isChild },
+                        editing.takeIf { manageMode },
                     ).joinToString(", ")
                 }
                 .graphicsLayer { scaleX = scale; scaleY = scale }
@@ -569,15 +587,20 @@ private fun TvProfileTile(
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
             color = if (focused) MarqueeColors.Ink else MarqueeColors.InkSecondary,
-            maxLines = 1,
+            // Two centered lines, so names that share a beginning stay apart.
+            // Manage mode adds a Delete button under each name, and two full
+            // rows of two-line names plus those buttons push the footer (Done,
+            // Change account, Sign out) off a 540 dp screen.
+            maxLines = if (manageMode) 1 else 2,
             overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = if (focused) 22.dp else 13.dp),
         )
         // The server never deletes the primary profile (409
         // primary_profile_protected), so don't offer it.
         if (manageMode && !profile.isPrimary) {
             TvMarqueeButton(
-                text = "Delete",
+                text = stringResource(CommonR.string.profiles_delete_action),
                 onClick = onDelete,
                 kind = TvMarqueeButtonKind.Plain,
                 compact = true,

@@ -1,5 +1,8 @@
 package org.siloserver.silo.android.ui.screens.people
 
+import org.siloserver.silo.viewmodel.DetailSeeds
+import org.siloserver.silo.common.i18n.UiText
+import org.siloserver.silo.common.i18n.text
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -20,20 +23,18 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,6 +45,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,6 +59,7 @@ import org.siloserver.silo.android.ui.components.ErrorView
 import org.siloserver.silo.android.ui.components.LoadingIndicator
 import org.siloserver.silo.android.ui.components.MediaCard
 import org.siloserver.silo.android.ui.components.rememberBrowseItemCardActions
+import org.siloserver.silo.android.ui.navigation.rememberDetailGridState
 import org.siloserver.silo.android.ui.theme.SiloOnSurface
 import org.siloserver.silo.android.ui.theme.SiloSecondaryText
 import org.siloserver.silo.android.ui.theme.SiloSurfaceElevated
@@ -69,6 +74,7 @@ import org.siloserver.silo.model.catalog.personInitials
 import org.siloserver.silo.model.catalog.personMetadataBadges
 import org.siloserver.silo.model.catalog.personWorksCountLabel
 import java.time.LocalDate
+import org.siloserver.silo.common.R as CommonR
 
 private val SafePadding = 16.dp
 private val LargePadding = 24.dp
@@ -80,7 +86,6 @@ private val LargePadding = 24.dp
  *   - top header: 132dp portrait + name + metadata badges + bio
  *   - filmography: filter row (All / Movies / Series) → poster grid
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PersonDetailScreen(
     onBackClick: () -> Unit,
@@ -100,16 +105,11 @@ fun PersonDetailScreen(
             }
             state.error != null && state.person == null -> {
                 ErrorView(
-                    message = state.error ?: "Something went wrong",
+                    message = state.error?.text() ?: stringResource(CommonR.string.status_errorGeneric),
                     onRetry = { viewModel.reload() },
                 )
             }
             state.person != null -> {
-                PullToRefreshBox(
-                    isRefreshing = state.isLoading,
-                    onRefresh = { viewModel.reload() },
-                    modifier = Modifier.fillMaxSize(),
-                ) {
                 PersonDetailContent(
                     person = state.person!!,
                     isRefreshingMetadata = state.isRefreshingMetadata,
@@ -125,26 +125,44 @@ fun PersonDetailScreen(
                     onRetryItems = viewModel::retryItems,
                     onItemClick = onItemClick,
                 )
-                }
             }
             else -> Unit
         }
 
+        val headerButton = Modifier
+            .statusBarsPadding()
+            .padding(horizontal = TopBarEdgeMargin)
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.45f))
         IconButton(
             onClick = onBackClick,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .statusBarsPadding()
-                .padding(horizontal = TopBarEdgeMargin)
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.45f)),
+            modifier = Modifier.align(Alignment.TopStart).then(headerButton),
         ) {
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "Back",
+                contentDescription = stringResource(CommonR.string.common_back),
                 tint = Color.White,
             )
+        }
+        if (state.person != null) {
+            val refreshLabel = stringResource(CommonR.string.states_refresh)
+            IconButton(
+                onClick = viewModel::reload,
+                enabled = !state.isLoading,
+                modifier = Modifier.align(Alignment.TopEnd).then(headerButton)
+                    .semantics { contentDescription = refreshLabel },
+            ) {
+                if (state.isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = Color.White,
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.White)
+                }
+            }
         }
     }
 }
@@ -159,13 +177,13 @@ private fun PersonDetailContent(
     availableFilters: List<PersonMediaFilter>,
     totalItems: Int,
     hasMore: Boolean,
-    pagingError: String?,
+    pagingError: UiText?,
     onFilterSelected: (PersonMediaFilter) -> Unit,
     onLoadMore: () -> Unit,
     onRetryItems: () -> Unit,
     onItemClick: (String) -> Unit,
 ) {
-    val gridState = rememberLazyGridState()
+    val gridState = rememberDetailGridState()
     DeferImagePresentationWhileScrolling(gridState) {
     LazyVerticalGrid(
         // Filmography cards only — the person portrait keeps its fixed size.
@@ -225,8 +243,8 @@ private fun PersonDetailContent(
                     contentAlignment = Alignment.Center,
                 ) {
                     EmptyStateView(
-                        title = "No titles found",
-                        subtitle = "There are no works linked to this person yet.",
+                        title = stringResource(CommonR.string.person_empty),
+                        subtitle = stringResource(CommonR.string.person_emptyWorksBody),
                         icon = Icons.Outlined.Movie,
                     )
                 }
@@ -243,9 +261,11 @@ private fun PersonDetailContent(
                     year = item.year.takeIf { it > 0 },
                     type = item.type,
                     userState = userState,
-                    onClick = { onItemClick(item.contentId) },
+                    onClick = {
+                        DetailSeeds.offer(item)
+                        onItemClick(item.contentId)
+                    },
                     modifier = Modifier.fillMaxWidth(),
-                    artworkAspectRatio = personWorkCardAspectRatio(item),
                     overlay = org.siloserver.silo.overlays.OverlayDataExtractor.fromBrowseItem(item),
                     actions = actions,
                 )
@@ -309,7 +329,7 @@ private fun PersonHeader(person: Person, isRefreshingMetadata: Boolean = false) 
                                     modifier = Modifier.size(11.dp),
                                 )
                                 Text(
-                                    text = "Loading metadata",
+                                    text = stringResource(CommonR.string.person_loadingMetadata),
                                     fontSize = 12.sp,
                                     color = SiloOnSurface,
                                 )
@@ -322,7 +342,7 @@ private fun PersonHeader(person: Person, isRefreshingMetadata: Boolean = false) 
                             color = SiloSurfaceVariant,
                         ) {
                             Text(
-                                text = badge,
+                                text = badge.text(),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Normal,
                                 color = SiloOnSurface,
@@ -393,7 +413,7 @@ private fun FilmographyHeader(
     ) {
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
-                text = "Filmography",
+                text = stringResource(CommonR.string.person_filmography),
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = SiloOnSurface,
@@ -401,7 +421,7 @@ private fun FilmographyHeader(
             )
             personWorksCountLabel(total = totalItems, loaded = totalLoaded, hasMore = hasMore)?.let { label ->
                 Text(
-                    text = label,
+                    text = label.text(),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Normal,
                     color = SiloSecondaryText,
@@ -414,7 +434,7 @@ private fun FilmographyHeader(
         ) {
             availableFilters.forEach { filter ->
                 FilterChip(
-                    title = filter.title,
+                    title = stringResource(filter.title),
                     isSelected = filter == selected,
                     onClick = { onSelect(filter) },
                 )
@@ -454,7 +474,7 @@ private fun ExternalProfileSection(person: Person) {
     // Provider ids (TMDB/IMDb/TVDB/Plex) are internal bookkeeping; no other
     // client surfaces them. Only the homepage is user-facing.
     val rows = buildList {
-        person.homepage?.trim()?.takeIf { it.isNotBlank() }?.let { add("Homepage" to it) }
+        person.homepage?.trim()?.takeIf { it.isNotBlank() }?.let { add(CommonR.string.person_homepage to it) }
     }
     if (rows.isEmpty()) return
     FlowRow(
@@ -467,7 +487,7 @@ private fun ExternalProfileSection(person: Person) {
                 color = SiloSurfaceElevated.copy(alpha = 0.7f),
             ) {
                 Text(
-                    text = "$label: $value",
+                    text = stringResource(label, value),
                     fontSize = 12.sp,
                     color = SiloSecondaryText,
                     maxLines = 1,
@@ -482,7 +502,7 @@ private fun ExternalProfileSection(person: Person) {
 @Composable
 private fun PagingFooter(
     isLoading: Boolean,
-    error: String?,
+    error: UiText?,
     onRetry: () -> Unit,
 ) {
     Box(
@@ -494,17 +514,10 @@ private fun PagingFooter(
         when {
             isLoading -> CircularProgressIndicator(color = SiloOnSurface)
             error != null -> Text(
-                text = error,
+                text = error.text(),
                 color = SiloSecondaryText,
                 modifier = Modifier.clickable(onClick = onRetry),
             )
         }
     }
 }
-
-private fun personWorkCardAspectRatio(item: BrowseItem): Float =
-    if (item.type == "audiobook") {
-        1f
-    } else {
-        2f / 3.3f
-    }

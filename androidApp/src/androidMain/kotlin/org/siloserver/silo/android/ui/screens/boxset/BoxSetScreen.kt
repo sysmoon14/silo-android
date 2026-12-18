@@ -1,5 +1,6 @@
 package org.siloserver.silo.android.ui.screens.boxset
 
+import org.siloserver.silo.viewmodel.DetailSeeds
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,9 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -26,12 +25,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CoroutineScope
 import org.koin.compose.koinInject
+import org.siloserver.silo.android.ui.navigation.rememberDetailListState
+import org.siloserver.silo.android.ui.navigation.DetailLifecycleEffect
 import org.siloserver.silo.android.ui.components.EmptyStateView
 import org.siloserver.silo.android.ui.components.ErrorView
 import org.siloserver.silo.android.ui.components.MediaCard
@@ -51,6 +52,8 @@ import org.siloserver.silo.android.ui.screens.watchparty.WatchPartySoloGuardDial
 import org.siloserver.silo.android.ui.screens.watchparty.rememberWatchPartySoloGuard
 import org.siloserver.silo.android.ui.theme.SiloBackground
 import org.siloserver.silo.android.ui.util.rememberDominantColor
+import org.siloserver.silo.common.R as CommonR
+import org.siloserver.silo.common.i18n.text
 import org.siloserver.silo.common.ui.OnViewerAccessChanged
 import org.siloserver.silo.common.ui.components.DeferImagePresentationWhileScrolling
 import org.siloserver.silo.model.catalog.BOX_SET_TYPE
@@ -87,10 +90,7 @@ fun BoxSetScreen(
     // A box set the viewer may no longer see shows as unavailable.
     OnViewerAccessChanged(koinInject<AccessChangeSignals>(), viewModel.accessChanges) { viewModel.refreshAfterAccessChange() }
     // Coming back from a movie re-reads watched state and the play target.
-    LifecycleResumeEffect(viewModel) {
-        viewModel.onScreenResumed()
-        onPauseOrDispose {}
-    }
+    DetailLifecycleEffect(onResume = viewModel::onScreenResumed)
     val detailScroll = remember { DetailScrollState() }
     val detail = state.detail
     Box(
@@ -110,13 +110,13 @@ fun BoxSetScreen(
                 watchedWriteScope = viewModel.viewModelScope,
             )
             state.unavailable -> EmptyStateView(
-                title = "This box set isn't available",
-                subtitle = "Box sets may be turned off for this library, or too few of its movies are here.",
+                title = stringResource(CommonR.string.boxSets_unavailable),
+                subtitle = stringResource(CommonR.string.boxSets_unavailableBody),
                 icon = Icons.Outlined.VideoLibrary,
                 modifier = Modifier.fillMaxSize(),
             )
             state.error != null -> ErrorView(
-                message = state.error.orEmpty(),
+                message = state.error?.text().orEmpty(),
                 onRetry = viewModel::retry,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -165,7 +165,7 @@ private fun BoxSetContent(
         fallback = SiloBackground,
         thumbhash = boxSet.backdropThumbhash,
     )
-    val listState = rememberLazyListState()
+    val listState = rememberDetailListState()
     val density = LocalDensity.current
     LaunchedEffect(listState, detailScroll, density) {
         snapshotFlow {
@@ -193,9 +193,9 @@ private fun BoxSetContent(
                     item(contentType = "detail-hero") {
                         AdaptiveDetailHero(
                             detail = hero,
-                            eyebrow = "Box set",
+                            eyebrow = stringResource(CommonR.string.boxSets_eyebrow),
                             sourceTokens = emptyList(),
-                            factsLine = boxSet.heroFacts(),
+                            factsLine = boxSet.heroFacts().map { it.text() },
                             portraitArtwork = DetailPortraitArtwork(url = boxSet.posterUrl, thumbhash = boxSet.posterThumbhash),
                             dominantColor = dominantColor,
                             overviewText = boxSet.overview,
@@ -204,8 +204,7 @@ private fun BoxSetContent(
                         ) {
                             if (next != null) {
                                 PrimaryPillButton(
-                                    icon = Icons.Filled.PlayArrow,
-                                    label = boxSet.playLabel(next),
+                                    label = boxSet.playLabel(next).text(),
                                     onClick = { onPlayMovie(next.contentId, next.boxSetResumePosition()) },
                                 )
                             }
@@ -213,7 +212,7 @@ private fun BoxSetContent(
                     }
                     item(contentType = "box-set-movies-header") {
                         SectionHeader(
-                            title = "Movies",
+                            title = stringResource(CommonR.string.boxSets_movies),
                             modifier = Modifier.padding(top = 20.dp, bottom = 14.dp),
                         )
                     }
@@ -274,7 +273,10 @@ private fun MemberRow(
                 type = item.type,
                 userState = userState,
                 progress = boxSetMovieProgress(item),
-                onClick = { onMovieClick(item.contentId) },
+                onClick = {
+                    DetailSeeds.offer(item)
+                    onMovieClick(item.contentId)
+                },
                 width = cellWidth,
                 overlay = OverlayDataExtractor.fromBrowseItem(item),
                 actions = actions,

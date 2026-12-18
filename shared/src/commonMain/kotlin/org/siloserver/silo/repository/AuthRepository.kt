@@ -283,28 +283,35 @@ class AuthRepository(
         serverUrl: String,
         token: String,
     ): ApiResult<InvitationLookupResponse> {
-        when (val capability = authApi.invitationCapabilities(serverUrl)) {
+        val tokenInBody = when (val capability = authApi.invitationCapabilities(serverUrl)) {
             is ApiResult.Error -> return capability
             is ApiResult.NetworkError -> return capability
-            is ApiResult.Success -> if (capability.data.state != "available" ||
-                (!capability.data.defaultProfile && !capability.data.profileless)) {
-                return ApiResult.Error(409, "capability_unavailable", "Invitation acceptance is unavailable on this server.")
+            is ApiResult.Success -> {
+                if (capability.data.state != "available" ||
+                    (!capability.data.defaultProfile && !capability.data.profileless)) {
+                    return ApiResult.Error(409, "capability_unavailable", "Invitation acceptance is unavailable on this server.")
+                }
+                capability.data.tokenInBody
             }
         }
-        return authApi.lookupInvitation(serverUrl, token)
+        return authApi.lookupInvitation(serverUrl, token, tokenInBody).map { it.copy(tokenInBody = tokenInBody) }
     }
 
-    /** A committed invitation may require ordinary sign-in without adopting its server. */
+    /**
+     * A committed invitation may require ordinary sign-in without adopting its
+     * server. Pass the [InvitationLookupResponse.tokenInBody] of the lookup.
+     */
     suspend fun acceptInvitation(
         serverUrl: String,
         token: String,
         password: String,
+        tokenInBody: Boolean,
         installationAllowed: () -> Boolean = { true },
     ): ApiResult<InvitationClaimResult> {
         val captured = tokenManager.captureAccountSessionExpectation() ?: return staleSession()
         val expected = captured.copy(installationAllowed = installationAllowed)
         if (!installationAllowed()) return staleSession()
-        val result = authApi.acceptInvitation(serverUrl, token, password)
+        val result = authApi.acceptInvitation(serverUrl, token, password, tokenInBody)
         if (result is ApiResult.Error) return result
         if (result is ApiResult.NetworkError) return result
         val accepted = (result as ApiResult.Success).data
@@ -488,8 +495,16 @@ class AuthRepository(
         }
         val ready = CompletableDeferred<Unit>()
         val job = scope.launch {
-            select(registry)
-            tokenManager.switchActiveServer(serverId)
+            try {
+                select(registry)
+                tokenManager.switchActiveServer(serverId)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failure: Exception) {
+                // This job outlives the picker. Deliver a failed activation to its waiting caller.
+                ready.completeExceptionally(failure)
+                return@launch
+            }
             probeContractWithFallback(serverId) {
                 // Launch before releasing the caller so a test joining the
                 // scope's children after the switch returns sees this job.
@@ -499,9 +514,11 @@ class AuthRepository(
                 ready.complete(Unit)
             }
         }
-        // A scope torn down mid-activation must not leave the caller waiting;
-        // completing after the verdict is a no-op.
-        job.invokeOnCompletion { ready.complete(Unit) }
+        // Cancellation before activation finishes must not release the picker as a success.
+        // A completed verdict is unaffected by later background cancellation.
+        job.invokeOnCompletion { failure ->
+            if (failure != null) ready.completeExceptionally(failure)
+        }
         ready.await()
     }
 
@@ -740,7 +757,9 @@ val CONTRACT_PROVEN_BY_V2_RESPONSE: ServerContract = ServerContract.V2
 fun ApiV2ProbeResult.toServerContract(): ServerContract = when (this) {
     is ApiV2ProbeResult.V2 -> ServerContract.V2
     ApiV2ProbeResult.UpdateServer -> ServerContract.UPDATE_REQUIRED
-    is ApiV2ProbeResult.Failure -> ServerContract.UNKNOWN
+    ApiV2ProbeResult.JellyfinCompatEndpoint,
+    is ApiV2ProbeResult.Failure,
+    -> ServerContract.UNKNOWN
 }
 
 /** See [AuthRepository.captureSignOutTarget]. */

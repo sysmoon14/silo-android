@@ -1,22 +1,14 @@
 # Contributing to Silo Android
 
-> [!IMPORTANT]
-> The most helpful way to contribute to Silo right now is a clear, accurate
-> issue. Pull requests are welcome from contributors who've had one merged in a
-> Silo repository, or when a maintainer asks for one. We close other pull
-> requests without review.
+We accept pull requests from maintainers and eligible contributors. Contributors
+need a previous pull request merged in a Silo repository or a maintainer’s
+invitation.
 
-## Why we're asking for issues
+Bug fixes do not require a new issue. Describe the problem and how you verified
+the fix in the pull request. Link an existing issue if one covers the bug.
 
-Pull requests now arrive faster than we can review them carefully. Reviewing a
-change properly means reading every line, checking it against work already in
-flight, re-running validation, and owning the result after it merges. Writing
-the change ourselves from a precise issue takes less time, and it keeps every
-change on one workflow with the same tests and the same review.
-
-This is about review capacity, not the quality of anyone's work, and it applies
-whether or not you used AI. We'll revisit it as Silo approaches 1.0. Thank you
-for taking the time to write things up well.
+See [contributor eligibility](#contributor-eligibility) for feature proposals
+and submission rules. Every pull request needs evidence.
 
 ## Write a useful issue
 
@@ -30,14 +22,13 @@ Using Claude Code or Codex? The
 helps you collect these details and drafts the issue, then has independent
 reviewers check it against your evidence before you post it.
 
-- One problem or proposal per issue.
+- One problem per issue.
 - Describe what you observed before any theory about the cause.
 - Give exact steps to reproduce, expected and actual behavior, the app version,
   your device (phone or TV) and Android version, and the Silo server version.
 - Paste raw logs rather than a summary. Redact credentials, tokens, personal
   data, and private media details, mark each redaction, and leave the rest
   untouched.
-- For a feature, describe the problem it solves and who it affects.
 - If you found the cause or have a fix in mind, add it under a Technical notes
   heading, apart from what you observed. Point to the files involved; a short
   code excerpt is fine. We may implement it differently.
@@ -47,27 +38,62 @@ reviewers check it against your evidence before you post it.
 Report security vulnerabilities privately with **Report a vulnerability** on
 the repository's Security tab, not in a public issue.
 
+## Suggest a feature
+
+Post feature ideas for the Android phone and TV apps in
+[Discussions → Ideas](https://github.com/Silo-Server/silo-android/discussions/categories/ideas),
+not as issues. Search first and upvote an existing idea rather than repeating
+it. Describe the problem the feature solves and who it affects. Ideas that need
+new server behavior belong in
+[silo-server's Ideas](https://github.com/Silo-Server/silo-server/discussions/categories/ideas).
+Maintainers open an issue for an idea when they plan to build it or want help
+building it.
+
 ## Pull requests
-
-Pull requests are welcome from contributors who've had a pull request merged in
-a Silo repository, and from anyone a maintainer has asked for one, usually in
-an issue comment. The rest of this guide applies to those pull requests.
-
-We close other pull requests without review. That isn't a judgment of the
-work. If the problem still matters, open an issue for it and link the closed
-pull request; we may use the code as a reference.
 
 The [Silo contribution guide](https://github.com/Silo-Server/.github/blob/main/CONTRIBUTING.md)
 covers project-wide coordination, focused changes, evidence, AI disclosure, and
 pull request expectations. Those requirements apply here; this guide adds the
 Android-specific workflow.
 
+Authors with triage or higher access can go straight to
+[preparing the change](#before-you-start). Everyone follows the validation,
+evidence and disclosure requirements.
+
+### Contributor eligibility
+
+These rules apply to authors without triage or higher access.
+
+- You need a merged pull request in a Silo repository or a maintainer’s
+  invitation. Until you have a merged pull request, the workflow closes new
+  submissions automatically. The inviting maintainer can reopen yours.
+- For a feature (`feat`), propose the idea in Discussions → Ideas first.
+  In the pull request description, link an issue in this repository that
+  a maintainer has labeled `accepted`.
+- Open the pull request ready for review. The workflow closes drafts,
+  including pull requests converted to drafts.
+- If the `Evidence` check still needs evidence after 24 hours, the workflow
+  closes the pull request. The clock starts when the PR opens. It restarts
+  when a maintainer reopens it or someone marks it ready for review.
+  Reopening your own PR as a contributor does not reset the clock.
+
+If the workflow closes your pull request, check the requirements above.
+An inviting maintainer can reopen it. Filing an issue does not grant eligibility.
+
 ## Before you start
 
-Open an [issue](https://github.com/Silo-Server/silo-android/issues) before
-implementing a feature, navigation or behavior change, large refactor, or work
-that changes the shared server contract. Documentation, narrow fixes, and
-well-scoped parity corrections can go straight to a pull request.
+For a feature, check [contributor eligibility](#contributor-eligibility)
+if you lack triage access.
+
+Bug fixes can proceed without an issue even when they change navigation,
+behavior or the shared server contract. Check for overlapping work and
+coordinate changes to shared contracts or large refactors with maintainers.
+For new features, follow the submission rules above.
+
+If a fix affects the [user manual](https://siloserver.org/docs), describe the
+correction in the pull request and link any existing work. Website maintainers
+handle the update. Use the [docs form](https://github.com/Silo-Server/siloserver.org/issues/new?template=docs.yml)
+to report a separate documentation problem.
 
 This repository owns the Android phone and Android TV clients. Server/API work
 belongs in [`silo-server`](https://github.com/Silo-Server/silo-server), and
@@ -111,10 +137,13 @@ finding. Exercise visible changes on each affected phone or TV surface.
 
 ## Show visible changes
 
+Every pull request needs evidence. For changes with no visible effect, give
+the steps, build or commit and a short test or command result. Put the result
+in a fenced code block under Evidence or link the private evidence page.
+
 A pull request that changes what a user sees must show the change in its
-Evidence section, so reviewers can see it without building the branch. In this
-repository that means Android phone and Android TV. A change is visible when it
-alters any of these:
+Evidence section. In this repository that means Android phone and Android TV. A
+change is visible when it alters any of these:
 
 - layout, styling, copy, navigation, focus, empty and error states;
 - which items a screen shows, or in what order: search results, home sections,
@@ -138,6 +167,9 @@ Provide evidence that fits the change:
   device, say why the change cannot reach it.
 - Name the device, the build or commit, and for a foldable whether it was
   folded or open, for each capture.
+- **Changes nothing shows**, such as internal refactors, CI, or performance
+  work: the steps you ran, the build or commit, and trimmed test or benchmark
+  results that show the change does what the description says.
 
 Capture against a test library or public-domain media where you can, and keep
 passwords, tokens, and API keys out of every capture. Then put the evidence in
@@ -158,23 +190,41 @@ one of two places:
   the folder. Then write
   `Evidence: https://evidence.siloserver.org/r/silo-android/pr-<number>/` under
   the Evidence heading. Until a pull request of yours has merged here, a
-  maintainer approves you once before your first upload.
+  maintainer approves you once before your first upload. If that approval
+  hasn't come through, attach the evidence on GitHub instead.
 
-The pull request's `Evidence` check passes once evidence is published or
-attached. It asks for evidence when the change touches the phone app, the TV app, or the Android code they share,
-or when a maintainer adds the `evidence-required` label; a maintainer adds
-`evidence-not-needed` when nothing visible changed. Changes users cannot see
-write `Evidence: none, no user-visible change`. If you could not capture
-evidence, say why; the reviewer decides whether the pull request can merge
-without it.
+If the evidence CLI exits 4, the developer runs `npx @silo-server/evidence login`.
+Agents must never approve that login or read the saved key.
+
+The pull request's `Evidence` check asks for evidence on every pull request and
+passes once evidence is published or attached. A maintainer can waive it with
+the `evidence-not-needed` label, for example for an automated dependency
+update. See [contributor eligibility](#contributor-eligibility) for the
+deadline. If you could not capture part of the evidence, explain why so the
+reviewer can decide whether the pull request can merge without it.
 
 ## Open the pull request
 
+Authors without triage access should check [eligibility](#contributor-eligibility)
+first. For changes users notice, follow [cross-client parity](#cross-client-parity).
+
 Use a Conventional Commit title, fill in the pull request template, explain
 which surfaces are affected, paste the actual validation results, and call out
-any server or Apple coordination. Read
+any server coordination. Read
 the [AI-assisted contribution policy](https://github.com/Silo-Server/silo-server/blob/main/docs/ai-contributions.md)
 and include its disclosure block.
+
+### Cross-client parity
+
+For behavior users can observe, check Apple, Android, Roku and Web. Record
+each gap on the pull request’s `Other clients:` line. Link existing issues or
+pull requests when available. Explain which clients already work, differ by
+design or fall outside scope. Use `Other clients: N/A (no client-visible change)`
+when appropriate.
+
+Agents should open a separate issue only when explicitly asked. Open a paired
+pull request only when authorized and after verifying the change there.
+Keep private details and links out of public reports.
 
 ## Licensing of contributions
 

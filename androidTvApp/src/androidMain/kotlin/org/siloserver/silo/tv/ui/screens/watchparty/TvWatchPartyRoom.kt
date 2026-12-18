@@ -1,5 +1,7 @@
 package org.siloserver.silo.tv.ui.screens.watchparty
 
+import org.siloserver.silo.common.watchparty.watchPartyTime
+import org.siloserver.silo.common.i18n.text
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -47,6 +49,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,6 +67,8 @@ import androidx.tv.material3.Glow
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
+import org.siloserver.silo.common.R as CommonR
+import org.siloserver.silo.common.i18n.stringResourceWithNames
 import org.siloserver.silo.common.ui.components.DefaultArtworkKind
 import org.siloserver.silo.model.watchtogether.GuestControlPolicy
 import org.siloserver.silo.model.watchtogether.MemberRole
@@ -103,6 +109,7 @@ internal class TvPartyRoomActions(
     val onSuggest: () -> Unit = {},
     /** Host-pick: start the staged title. Voting: start the leader. */
     val onStart: () -> Unit = {},
+    val onRestart: () -> Unit = {},
     val onReady: (Boolean) -> Unit = {},
     val onReturnToPlayback: () -> Unit = {},
     val onVote: (Suggestion) -> Unit = {},
@@ -133,7 +140,7 @@ internal fun tvPartyAnchorKey(room: RoomSnapshot, features: WatchPartyFeatures?,
 
 /** Whether a suggestion card is shown and has something to do for this member. */
 internal fun tvPartySuggestionFocusable(room: RoomSnapshot, suggestion: Suggestion): Boolean = when {
-    room.phase != RoomPhase.Lobby -> false
+    !room.confirmedLobby -> false
     room.selectionMode == RoomSelectionMode.Vote -> true
     room.selectionMode == RoomSelectionMode.HostPick ->
         room.isManagedBySelf || canRemoveSuggestion(room, suggestion)
@@ -173,14 +180,16 @@ internal fun TvWatchPartyRoomView(
 ) {
     val connected = connection.writable
     val reconnecting = !connected && connection.epoch != 0L
-    val (tone, connectionText) = watchPartyConnectionLabel(room, connected, reconnecting)
+    val (tone, connectionLabel) = watchPartyConnectionLabel(room, connected, reconnecting)
+    val connectionText = connectionLabel.text()
     val primary = watchPartyPrimaryAction(room, features, suggestions)
     val secondary = watchPartySecondaryAction(room, primary)
     val hero = watchPartyLobbyHero(room, suggestions)
-    val hint = watchPartyLobbyHint(room, suggestions)
-    val voting = room.selectionMode == RoomSelectionMode.Vote && room.phase == RoomPhase.Lobby
+    val hint = watchPartyLobbyHint(room, suggestions)?.text()
+    val voting = room.selectionMode == RoomSelectionMode.Vote && room.confirmedLobby
     val winner = if (room.selectionMode == RoomSelectionMode.Vote) roomVoteWinner(suggestions) else null
-    val warning = watchPartyLobbyBanner(room, selectionUnavailable = false, reconnecting = false)
+    val warning = watchPartyLobbyBanner(room, selectionUnavailable = false, reconnecting = false)?.text()
+    val resume = room.resumePositionSeconds?.takeIf { it > 0 && !voting && primary is WatchPartyPrimaryAction.Start }
     val startState = TvControlState.transient(
         connected && if (room.selectionMode == RoomSelectionMode.Vote) eligibility.canPromote else eligibility.canStart,
     )
@@ -228,7 +237,7 @@ internal fun TvWatchPartyRoomView(
                     .padding(top = if (voting) 30.dp else TvPartyMetrics.headerTop),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(text = "Watch Party", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = SiloOnSurface)
+                Text(text = stringResource(CommonR.string.watchParty_title), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = SiloOnSurface)
                 Spacer(modifier = Modifier.width(10.dp))
                 TvPartyConnectionDot(tone = tone, text = connectionText)
                 Spacer(modifier = Modifier.weight(1f))
@@ -301,7 +310,7 @@ internal fun TvWatchPartyRoomView(
                             }
                             RoomBanner(warning = warning, notice = notice, footer = footer)
                         }
-                        if (room.phase == RoomPhase.Lobby && room.selectionMode == RoomSelectionMode.HostPick &&
+                        if (room.confirmedLobby && room.selectionMode == RoomSelectionMode.HostPick &&
                             suggestions.isNotEmpty()
                         ) {
                             Spacer(modifier = Modifier.weight(1f))
@@ -334,6 +343,14 @@ internal fun TvWatchPartyRoomView(
                 )
                 Spacer(modifier = Modifier.weight(1f).width(20.dp))
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (resume != null) {
+                        TvPartyButton(
+                            label = stringResource(CommonR.string.watchParty_next_restart),
+                            kind = TvPartyButtonKind.Secondary,
+                            state = startState,
+                            onClick = actions.onRestart,
+                        )
+                    }
                     TvPartyButtonRow {
                         SecondaryButton(
                             secondary = secondary,
@@ -345,6 +362,7 @@ internal fun TvWatchPartyRoomView(
                         PrimaryButton(
                             primary = primary,
                             hasSelection = !room.selectedContentId.isNullOrBlank(),
+                            resume = resume,
                             startState = startState,
                             eligibility = eligibility,
                             connected = connected,
@@ -390,8 +408,8 @@ private fun HeroText(
 ) {
     val selected = !room.selectedContentId.isNullOrBlank()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TvPartyEyebrow(hero.eyebrow)
-        val title = hero.title ?: staged?.title ?: "Loading title…"
+        TvPartyEyebrow(hero.eyebrow.text())
+        val title = hero.title?.text() ?: staged?.title ?: stringResource(CommonR.string.watchParty_hero_loading)
         val size = if (!hero.isVoteQuestion && hero.title == null && title.length > LONG_TITLE_CHARS) titleSize * 0.8f else titleSize
         Text(
             text = title,
@@ -405,7 +423,7 @@ private fun HeroText(
         )
         if (selected && !hero.isVoteQuestion) {
             if (staged != null) FactsLine(staged)
-            val chose = listOfNotNull(hero.supporting, memberStateLine).joinToString(" · ")
+            val chose = listOfNotNull(hero.supporting?.text(), memberStateLine).joinToString(" · ")
             if (chose.isNotBlank()) {
                 Text(
                     text = chose,
@@ -417,7 +435,7 @@ private fun HeroText(
             }
         } else {
             hero.supporting?.let {
-                Text(text = it, fontSize = TvPartyMetrics.body, lineHeight = 21.sp, color = SiloSecondaryText)
+                Text(text = it.text(), fontSize = TvPartyMetrics.body, lineHeight = 21.sp, color = SiloSecondaryText)
             }
         }
     }
@@ -451,6 +469,7 @@ private fun FactsLine(staged: TvStagedPreview) {
 private fun PrimaryButton(
     primary: WatchPartyPrimaryAction,
     hasSelection: Boolean,
+    resume: Double?,
     startState: TvControlState,
     eligibility: WatchPartyEligibility,
     connected: Boolean,
@@ -459,36 +478,38 @@ private fun PrimaryButton(
 ) {
     when (primary) {
         WatchPartyPrimaryAction.ChooseTitle -> TvPartyButton(
-            label = if (hasSelection) "Change title" else "Choose a title",
+            label = stringResource(if (hasSelection) CommonR.string.watchParty_button_changeTitle else CommonR.string.watchParty_button_chooseTitle),
             onClick = actions.onChooseTitle,
             state = TvControlState.transient(eligibility.canStage),
             modifier = modifier,
         )
         is WatchPartyPrimaryAction.Start -> TvPartyButton(
-            label = primary.title?.let { "Start $it" } ?: "Start for everyone",
+            label = resume?.let { stringResource(CommonR.string.watchParty_next_resume, watchPartyTime(it)) }
+                ?: primary.title?.let { stringResourceWithNames(CommonR.string.watchParty_button_startWinner, it) }
+                ?: stringResource(CommonR.string.watchParty_button_startForEveryone),
             icon = Icons.Filled.PlayArrow,
             onClick = actions.onStart,
             state = startState,
             modifier = modifier.widthIn(max = 380.dp),
         )
         WatchPartyPrimaryAction.WaitingForVotes -> TvPartyButton(
-            label = "Suggest a title",
+            label = stringResource(CommonR.string.watchParty_button_suggestTitle),
             icon = Icons.Filled.Add,
             onClick = actions.onSuggest,
             state = TvControlState.transient(eligibility.canSuggest),
             modifier = modifier,
         )
         is WatchPartyPrimaryAction.Ready -> TvPartyButton(
-            label = if (primary.isReady) "You're ready" else "I'm ready",
+            label = stringResource(if (primary.isReady) CommonR.string.watchParty_button_youreReady else CommonR.string.watchParty_button_imReady),
             icon = if (primary.isReady) Icons.Filled.Check else Icons.Filled.CheckCircle,
             kind = if (primary.isReady) TvPartyButtonKind.Outlined else TvPartyButtonKind.Primary,
-            trailing = if (primary.isReady) "select to undo" else null,
+            trailing = if (primary.isReady) stringResource(CommonR.string.watchParty_button_selectToUndo) else null,
             onClick = { actions.onReady(!primary.isReady) },
             state = TvControlState.transient(eligibility.canLobbyReady && connected),
             modifier = modifier,
         )
         WatchPartyPrimaryAction.ReturnToPlayback -> TvPartyButton(
-            label = "Return to playback",
+            label = stringResource(CommonR.string.watchParty_button_returnToPlayback),
             icon = Icons.Filled.PlayArrow,
             onClick = actions.onReturnToPlayback,
             modifier = modifier,
@@ -507,14 +528,20 @@ private fun SecondaryButton(
 ) {
     when (secondary) {
         WatchPartySecondaryAction.ChangeTitle -> TvPartyButton(
-            label = "Change title",
+            label = stringResource(CommonR.string.watchParty_button_changeTitle),
             kind = TvPartyButtonKind.Secondary,
             onClick = actions.onChooseTitle,
             state = TvControlState.transient(eligibility.canStage),
             modifier = modifier,
         )
         WatchPartySecondaryAction.Suggest -> TvPartyButton(
-            label = if (primary is WatchPartyPrimaryAction.Start) "Suggest" else "Suggest a title",
+            label = stringResource(
+                if (primary is WatchPartyPrimaryAction.Start) {
+                    CommonR.string.watchParty_button_suggest
+                } else {
+                    CommonR.string.watchParty_button_suggestTitle
+                },
+            ),
             icon = Icons.Filled.Add,
             kind = TvPartyButtonKind.Secondary,
             onClick = actions.onSuggest,
@@ -582,9 +609,9 @@ private fun VoteBadge(count: Int, isLeader: Boolean) {
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         val color = if (isLeader) Color.Black else SiloOnSurface
-        Text(text = "$count", fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, color = color)
+        Text(text = count.toString(), fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, color = color)
         Text(
-            text = if (count == 1) "VOTE" else "VOTES",
+            text = pluralStringResource(CommonR.plurals.watchParty_ballot_votesLabel, count),
             fontSize = TvPartyMetrics.caption,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 0.8.sp,
@@ -612,10 +639,10 @@ private fun TvPartyHostPickSuggestions(
     val manages = room.isManagedBySelf
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TvPartyEyebrow("Suggestions · ${suggestions.size}")
+            TvPartyEyebrow(stringResource(CommonR.string.watchParty_strip_titleCount, suggestions.size))
             Spacer(modifier = Modifier.weight(1f).width(12.dp))
             Text(
-                text = if (manages) "Queue one to put it up next." else "The host decides what plays.",
+                text = stringResource(if (manages) CommonR.string.watchParty_strip_manager else CommonR.string.watchParty_strip_guest),
                 fontSize = TvPartyMetrics.caption,
                 color = SiloSecondaryText,
                 maxLines = 1,
@@ -654,7 +681,7 @@ private fun TvPartyHostPickSuggestions(
 @Composable
 private fun UpNextBadge() {
     Text(
-        text = "UP NEXT",
+        text = stringResource(CommonR.string.watchParty_suggestion_upNextBadge),
         fontSize = TvPartyMetrics.caption,
         fontWeight = FontWeight.Bold,
         letterSpacing = 0.8.sp,
@@ -741,7 +768,7 @@ private fun TvPartySuggestionCard(
                             .background(SiloOnSurface, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Filled.Check, contentDescription = "Your vote", tint = Color.Black, modifier = Modifier.size(14.dp))
+                        Icon(Icons.Filled.Check, contentDescription = stringResource(CommonR.string.watchParty_ballot_yourVote), tint = Color.Black, modifier = Modifier.size(14.dp))
                     }
                 }
             }
@@ -756,7 +783,8 @@ private fun TvPartySuggestionCard(
                 overflow = TextOverflow.Ellipsis,
             )
             if (showSubtitle) {
-                val line = suggestion.note.takeIf { it.isNotBlank() }?.let { "“$it”" } ?: suggestion.subtitle.ifBlank { " " }
+                val line = suggestion.note.takeIf { it.isNotBlank() }?.let { stringResource(CommonR.string.watchParty_ballot_note, it) }
+                    ?: suggestion.subtitle.ifBlank { " " }
                 Text(text = line, fontSize = TvPartyMetrics.caption, color = SiloSecondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -811,20 +839,31 @@ private fun TvPartySuggestCard(
                 }
                 Icon(
                     imageVector = Icons.Filled.Add,
-                    contentDescription = "Suggest a title",
+                    contentDescription = stringResource(CommonR.string.watchParty_button_suggestTitle),
                     tint = if (isFocused) SiloOnSurface else SiloSecondaryText,
                     modifier = Modifier.size(34.dp),
                 )
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(text = "Suggest a title", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = SiloSecondaryText, maxLines = 1)
-            Text(text = "Anyone can add one", fontSize = TvPartyMetrics.caption, color = SiloSecondaryText.copy(alpha = 0.7f), maxLines = 1)
+            Text(
+                text = stringResource(CommonR.string.watchParty_button_suggestTitle),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = SiloSecondaryText,
+                maxLines = 1,
+            )
+            Text(text = stringResource(CommonR.string.watchParty_ballot_addCaption), fontSize = TvPartyMetrics.caption, color = SiloSecondaryText.copy(alpha = 0.7f), maxLines = 1)
         }
     }
 }
 
 // ---- Options -----------------------------------------------------------------
+
+// Revoke a saved play/pause grant before offering the wider controls.
+internal fun tvToggledGuestPolicy(room: RoomSnapshot): GuestControlPolicy =
+    if (room.guestControlPolicy == GuestControlPolicy.HostOnly) GuestControlPolicy.GuestPlayPause
+    else GuestControlPolicy.HostOnly
 
 /**
  * Party options behind the "···" button, so settings never share a row with
@@ -839,44 +878,60 @@ internal fun TvWatchPartyOptionsOverlay(
     eligibility: WatchPartyEligibility,
     onSetMode: (RoomSelectionMode) -> Unit,
     onSetPolicy: (GuestControlPolicy) -> Unit,
+    onSetAutoAdvance: (Boolean) -> Unit,
     onStopPlayback: () -> Unit,
     onEnd: () -> Unit,
     onLeave: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    TvPartyMenuOverlay(title = "Party options", onDismiss = onDismiss) {
+    TvPartyMenuOverlay(title = stringResource(CommonR.string.watchParty_options_title), onDismiss = onDismiss) {
         if (room.isManagedBySelf) {
-            if (room.phase == RoomPhase.Lobby && features?.selectionModeSwitch == true) {
+            if (room.confirmedLobby && features?.selectionModeSwitch == true) {
                 val vote = room.selectionMode == RoomSelectionMode.Vote
                 TvPartyOptionRow(
-                    title = "Who chooses",
-                    value = if (vote) "Everyone votes" else "Host chooses",
+                    title = stringResource(CommonR.string.watchParty_options_whoChooses),
+                    value = stringResource(if (vote) CommonR.string.watchParty_options_everyoneVotes else CommonR.string.watchParty_options_hostChooses),
                     state = TvControlState.transient(eligibility.canSwitchMode),
                     onClick = { onSetMode(if (vote) RoomSelectionMode.HostPick else RoomSelectionMode.Vote) },
                 )
             }
             val guestsPlay = room.guestControlPolicy == GuestControlPolicy.GuestPlayPause
+            val upgrades = features?.partyUpgrades == true
             TvPartyOptionRow(
-                title = "Playback controls",
-                value = if (guestsPlay) "Guests can play and pause" else "Host only",
+                title = stringResource(CommonR.string.watchParty_options_playbackControls),
+                value = stringResource(
+                    when {
+                        !guestsPlay -> CommonR.string.watchParty_options_hostOnly
+                        upgrades && room.guestsCanSeek -> CommonR.string.watchParty_next_everyone
+                        else -> CommonR.string.watchParty_options_guestsPlayPause
+                    },
+                ),
                 state = TvControlState.transient(eligibility.canSetPolicy),
-                onClick = { onSetPolicy(if (guestsPlay) GuestControlPolicy.HostOnly else GuestControlPolicy.GuestPlayPause) },
+                onClick = { onSetPolicy(tvToggledGuestPolicy(room)) },
             )
+            if (upgrades && room.selectionMode == RoomSelectionMode.HostPick) {
+                TvPartyOptionRow(
+                    title = stringResource(CommonR.string.watchParty_next_after),
+                    value = stringResource(if (room.autoAdvance) CommonR.string.watchParty_next_auto else CommonR.string.watchParty_next_wait),
+                    state = TvControlState.transient(eligibility.canSetPolicy),
+                    onClick = { onSetAutoAdvance(!room.autoAdvance) },
+                )
+            }
             if (room.phase == RoomPhase.Playing && features?.stopPlayback == true) {
                 TvPartyOptionRow(
-                    title = "Return everyone to lobby",
+                    title = stringResource(CommonR.string.watchParty_options_returnToLobby),
                     state = TvControlState.transient(eligibility.canStop),
                     onClick = onStopPlayback,
                 )
             }
             TvPartyOptionRow(
-                title = "End party for everyone",
+                title = stringResource(CommonR.string.watchParty_options_end),
                 destructive = true,
                 state = TvControlState.transient(eligibility.canEnd),
                 onClick = onEnd,
             )
         }
-        TvPartyOptionRow(title = "Leave party", destructive = true, onClick = onLeave)
+        TvPartyOptionRow(title = stringResource(CommonR.string.watchParty_options_leave), destructive = true, onClick = onLeave)
     }
 }
 
@@ -924,16 +979,16 @@ internal fun TvWatchPartyInvitePage(
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TvPartyEyebrow("Invite friends")
+                        TvPartyEyebrow(stringResource(CommonR.string.watchParty_invite_friends))
                         Text(
-                            text = "Join with this code",
+                            text = stringResource(CommonR.string.watchParty_invite_title),
                             fontSize = 40.sp,
                             lineHeight = 46.sp,
                             fontWeight = FontWeight.Bold,
                             color = SiloOnSurface,
                         )
                         Text(
-                            text = "Anyone with a profile on this Silo server can enter it from Watch Party.",
+                            text = stringResource(CommonR.string.watchParty_invite_body),
                             fontSize = TvPartyMetrics.body,
                             lineHeight = 21.sp,
                             color = SiloSecondaryText,
@@ -950,13 +1005,13 @@ internal fun TvWatchPartyInvitePage(
                     )
                     if (inviteUrl != null) {
                         Text(
-                            text = "Or scan to open the invitation on a phone.",
+                            text = stringResource(CommonR.string.watchParty_invite_scan),
                             fontSize = TvPartyMetrics.caption,
                             color = SiloSecondaryText,
                         )
                     }
                     TvPartyButton(
-                        label = "Done",
+                        label = stringResource(CommonR.string.common_done),
                         kind = TvPartyButtonKind.Secondary,
                         onClick = onDismiss,
                         modifier = Modifier.focusRequester(doneFocus),

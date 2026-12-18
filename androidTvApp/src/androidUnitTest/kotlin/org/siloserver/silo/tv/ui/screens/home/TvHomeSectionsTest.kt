@@ -3,8 +3,7 @@ package org.siloserver.silo.tv.ui.screens.home
 import java.io.File
 import org.siloserver.silo.model.section.ResolvedSection
 import org.siloserver.silo.model.section.SectionItem
-import org.siloserver.silo.tv.data.preferences.TvHomeSectionLayout
-import org.siloserver.silo.tv.data.preferences.TvHomeSectionPreferences
+import org.siloserver.silo.model.section.offersExploreAll
 import org.siloserver.silo.tv.ui.components.isTvContinueWatchingRow
 import org.siloserver.silo.tv.ui.components.TvRowStyle
 import kotlin.test.Test
@@ -105,6 +104,29 @@ class TvHomeSectionsTest {
     }
 
     @Test
+    fun splittingOffAudiobooksKeepsExploreAllOnARowCutAtItsLimit() {
+        fun continueRow(videos: Int, total: Int) = ResolvedSection(
+            id = "continue",
+            sectionType = "continue_watching",
+            title = "Continue Watching",
+            itemLimit = 20,
+            totalCount = total,
+            items = (1..videos).map { SectionItem(contentId = "m$it", type = "movie", title = "Movie $it") } +
+                SectionItem(contentId = "a1", type = "audiobook", title = "Audio"),
+        )
+
+        // 20 of 20 was cut at the limit: its 19 videos are not the whole list.
+        val cut = listOf(continueRow(videos = 19, total = 20)).normalizeTvHomeSections().first()
+        assertEquals(19, cut.items.size)
+        assertTrue(cut.offersExploreAll)
+
+        // 3 of 3 is the whole list, and so are its 2 videos.
+        val whole = listOf(continueRow(videos = 2, total = 3)).normalizeTvHomeSections().first()
+        assertEquals(2, whole.items.size)
+        assertFalse(whole.offersExploreAll)
+    }
+
+    @Test
     fun audiobookOnlyContinueRowIsRetitledAndKeptAsProgress() {
         val sections = listOf(
             ResolvedSection(
@@ -123,40 +145,6 @@ class TvHomeSectionsTest {
         assertEquals("continue_listening", normalized.single().sectionType)
         assertTrue(normalized.single().isTvAudioProgressSection())
         assertEquals(TvRowStyle.Poster, normalized.single().tvHomeRowStyle())
-    }
-
-    @Test
-    fun savedOrderAndVisibilityProjectPopulatedRowsWithoutAGap() {
-        val sections = listOf(
-            homeSection("continue", "Continue Watching"),
-            homeSection("recent", "Recently Added"),
-            homeSection("because", "Because You Watched"),
-        )
-        val layout = TvHomeSectionLayout(
-            orderedSectionIds = listOf("recent", "continue"),
-            hiddenSectionIds = setOf("recent"),
-        )
-
-        val visible = TvHomeSectionPreferences.arrange(sections, layout)
-        val editor = TvHomeSectionPreferences.arrange(
-            sections,
-            layout,
-            includingHidden = true,
-        )
-
-        assertEquals(listOf("continue", "because"), visible.map { it.id })
-        assertEquals(listOf("recent", "continue", "because"), editor.map { it.id })
-    }
-
-    @Test
-    fun reorderedKnownRowsRetainTemporarilyAbsentRememberedRows() {
-        assertEquals(
-            listOf("recent", "continue", "temporarily-empty"),
-            TvHomeSectionPreferences.retainedOrder(
-                sectionIds = listOf("recent", "continue", "recent"),
-                rememberedSectionIds = listOf("continue", "temporarily-empty"),
-            ),
-        )
     }
 
     @Test

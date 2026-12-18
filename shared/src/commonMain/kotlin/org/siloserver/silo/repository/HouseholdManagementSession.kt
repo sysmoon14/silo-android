@@ -7,6 +7,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.siloserver.silo.common.i18n.SharedString
+import org.siloserver.silo.common.i18n.UiText
+import org.siloserver.silo.common.i18n.errorText
 import org.siloserver.silo.model.profile.Profile
 import org.siloserver.silo.model.profile.VerifyPinResponse
 import org.siloserver.silo.model.profile.authorizedProfileToken
@@ -25,7 +28,7 @@ import org.siloserver.silo.network.api.isSameAccountAs
  *
  * A profile token is valid only for the account's access-policy revision it was
  * issued under, and the server bumps that revision whenever an update touches a
- * PIN, child flag, rating, advisory, library, or quality limit. So the first
+ * PIN, child flag, rating, advisory, library, quality, or requests limit. So the first
  * save of that kind makes the held token stale. [run] answers the resulting
  * `profile_verification_required` by asking for the primary's PIN again
  * ([reverify]), replacing the token, and retrying the call once.
@@ -38,7 +41,7 @@ class HouseholdManagementSession internal constructor(
     data class Reverify(
         val profile: Profile,
         val isVerifying: Boolean = false,
-        val error: String? = null,
+        val error: UiText? = null,
         /** Bumped on each rejected PIN so the entry clears. */
         val errorCount: Int = 0,
     )
@@ -68,6 +71,19 @@ class HouseholdManagementSession internal constructor(
      */
     fun begin(primary: Profile, profileToken: String?, scope: AuthScopeSnapshot?) {
         setHeld(Held(primary, HouseholdManager(primary.id, profileToken, scope)))
+    }
+
+    /**
+     * Starts a session as [primary] from outside the picker (the profile
+     * menu's Add Profile), asking for its PIN first when it has one, through
+     * the [reverify] prompt. Returns false when that prompt was cancelled,
+     * which leaves no session.
+     */
+    suspend fun beginVerified(primary: Profile, scope: AuthScopeSnapshot?): Boolean {
+        begin(primary, profileToken = null, scope = scope)
+        if (!primary.hasPin) return true
+        val unverified = manager ?: return false
+        return renew(unverified) != null
     }
 
     /**
@@ -144,9 +160,9 @@ class HouseholdManagementSession internal constructor(
                 return renewed.manager
             }
             val message = when (result) {
-                is ApiResult.Success -> "Wrong PIN. Try again."
-                is ApiResult.Error -> result.message.ifBlank { "Incorrect PIN" }
-                is ApiResult.NetworkError -> "Network error. Please try again."
+                is ApiResult.Success -> UiText.Key(SharedString.PinWrong)
+                is ApiResult.Error -> result.errorText(SharedString.PinIncorrect)
+                is ApiResult.NetworkError -> UiText.Key(SharedString.PinNetworkError)
             }
             _reverify.update { it?.copy(isVerifying = false, error = message, errorCount = it.errorCount + 1) }
         }
@@ -172,6 +188,9 @@ class HouseholdManagementSession internal constructor(
             this is ApiResult.Error && code == 403 && error in VerificationCodes
 
         internal fun cancelledError(): ApiResult.Error =
-            ApiResult.Error(403, "profile_verification_required", "Enter the primary profile's PIN to manage profiles.")
+            ApiResult.Error(
+                403, "profile_verification_required", "Enter the primary profile's PIN to manage profiles.",
+                text = UiText.Key(SharedString.ProfileVerificationRequired),
+            )
     }
 }

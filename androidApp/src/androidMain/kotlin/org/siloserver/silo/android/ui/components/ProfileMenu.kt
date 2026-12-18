@@ -1,5 +1,6 @@
 package org.siloserver.silo.android.ui.components
 
+import org.siloserver.silo.android.ui.theme.SiloAccent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -7,21 +8,34 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.CollectionsBookmark
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Inbox
-import androidx.compose.material.icons.rounded.ManageAccounts
+import androidx.compose.material.icons.rounded.People
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SwitchAccount
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import org.siloserver.silo.android.R
 import org.koin.compose.koinInject
+import org.siloserver.silo.android.ui.navigation.LocalAddProfile
+import org.siloserver.silo.android.ui.navigation.LocalPersonalLibraryNavigation
+import org.siloserver.silo.android.ui.navigation.PersonalLibraryNavigation
+import org.siloserver.silo.android.ui.navigation.PhonePersonalLibraryDestinations
 import org.siloserver.silo.android.ui.screens.profiles.ProfileAvatar
+import org.siloserver.silo.common.R as CommonR
 import org.siloserver.silo.common.ui.components.avatarRef
 import org.siloserver.silo.common.ui.marquee.ServerBranding
 import org.siloserver.silo.model.profile.Profile
+import org.siloserver.silo.model.server.ProfileMenuRow
+import org.siloserver.silo.model.server.profileMenuRow
 import org.siloserver.silo.network.ServerRegistry
+import org.siloserver.silo.network.TokenManager
 
 /**
  * The profile-avatar dropdown, in one place.
@@ -44,6 +58,11 @@ import org.siloserver.silo.network.ServerRegistry
  * It signs out of the active account only (multi-account spec §4.3). Switch
  * profile opens the open account's picker; Change account (in Switch
  * Server's old place) lists every saved server's accounts.
+ *
+ * The profile row follows the open account ([profileMenuRow]): Switch profile
+ * while it has several profiles; Add profile while it has one and room for
+ * another, since there is nothing to switch to; no row while it has one and
+ * its limit is one. Change account is always there.
  */
 @Composable
 fun ProfileMenu(
@@ -58,12 +77,22 @@ fun ProfileMenu(
     onWatchPartyClick: (() -> Unit)? = null,
     // Who is signed in, for the header. Null hides the header.
     activeProfile: Profile? = null,
+    personalLibrary: PersonalLibraryNavigation = LocalPersonalLibraryNavigation.current,
 ) {
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     val serverRegistry: ServerRegistry = koinInject()
     val activeServer by serverRegistry.activeEntry.collectAsState()
     val activeAccount by serverRegistry.activeAccount.collectAsState()
     val accounts by serverRegistry.accounts.collectAsState()
+    val addProfile = LocalAddProfile.current
+    val tokenManager: TokenManager = koinInject()
+    // A remote-playback handoff session can neither switch nor add.
+    val isHandoffSession by produceState(false, expanded) {
+        value = expanded && tokenManager.hasTemporaryScope()
+    }
+    // From the account's cached list and limit, which the picker's loads and
+    // the launch and return refreshes keep current.
+    val profileRow = activeAccount.profileMenuRow(isHandoffSession)
     // The username only tells accounts apart when the server has more than one (spec §4.3).
     val username = activeAccount?.username?.takeIf { name ->
         name.isNotBlank() && accounts.count { it.serverId == activeServer?.id } > 1
@@ -98,10 +127,45 @@ fun ProfileMenu(
             )
             SiloMenuDivider()
         }
+        // Personal library shortcuts (moved out of Settings so every list stays 1-tap reachable).
+        SiloMenuItem(
+            label = stringResource(CommonR.string.menu_watchlist),
+            icon = Icons.Rounded.Bookmark,
+            onClick = {
+                onDismissRequest()
+                PhonePersonalLibraryDestinations.dispatch(PhonePersonalLibraryDestinations.Entry.Watchlist, personalLibrary)
+            },
+        )
+        SiloMenuItem(
+            label = stringResource(CommonR.string.menu_favorites),
+            icon = Icons.Rounded.Favorite,
+            onClick = {
+                onDismissRequest()
+                PhonePersonalLibraryDestinations.dispatch(PhonePersonalLibraryDestinations.Entry.Favorites, personalLibrary)
+            },
+        )
+        SiloMenuItem(
+            label = stringResource(CommonR.string.settings_overview_watchHistory),
+            icon = Icons.Rounded.History,
+            onClick = {
+                onDismissRequest()
+                PhonePersonalLibraryDestinations.dispatch(PhonePersonalLibraryDestinations.Entry.History, personalLibrary)
+            },
+        )
+        SiloMenuItem(
+            label = stringResource(CommonR.string.library_collections),
+            icon = Icons.Rounded.CollectionsBookmark,
+            onClick = {
+                onDismissRequest()
+                PhonePersonalLibraryDestinations.dispatch(PhonePersonalLibraryDestinations.Entry.Collections, personalLibrary)
+            },
+        )
         if (onRequestsClick != null) {
             SiloMenuItem(
-                label = "Requests",
+                label = stringResource(CommonR.string.menu_requests),
                 icon = Icons.Rounded.Inbox,
+                iconTint = SiloAccent.Mint,
+                showDivider = true,
                 onClick = {
                     onDismissRequest()
                     onRequestsClick()
@@ -110,8 +174,10 @@ fun ProfileMenu(
         }
         if (onWatchPartyClick != null) {
             SiloMenuItem(
-                label = "Watch Party",
+                label = stringResource(CommonR.string.menu_profileMenu_watchParty),
                 icon = Icons.Rounded.Groups,
+                iconTint = SiloAccent.Violet,
+                showDivider = onRequestsClick == null,
                 onClick = {
                     onDismissRequest()
                     onWatchPartyClick()
@@ -119,32 +185,47 @@ fun ProfileMenu(
             )
         }
         SiloMenuItem(
-            label = "Settings",
+            label = stringResource(CommonR.string.menu_settings),
             icon = Icons.Rounded.Settings,
-            showDivider = hasFeatureGroup,
+            showDivider = true,
             onClick = {
                 onDismissRequest()
                 onSettingsClick()
             },
         )
+        when (profileRow) {
+            ProfileMenuRow.SwitchProfile -> SiloMenuItem(
+                label = stringResource(CommonR.string.menu_profileMenu_switchProfile),
+                icon = Icons.Rounded.People,
+                iconTint = SiloAccent.Mint,
+                onClick = {
+                    onDismissRequest()
+                    onSwitchProfileClick()
+                },
+            )
+            // Sentence case, as this menu's other rows; TV uses menu_addProfile.
+            ProfileMenuRow.AddProfile -> SiloMenuItem(
+                label = stringResource(CommonR.string.profiles_addProfile),
+                icon = Icons.Rounded.PersonAdd,
+                iconTint = SiloAccent.Mint,
+                onClick = {
+                    onDismissRequest()
+                    addProfile()
+                },
+            )
+            ProfileMenuRow.None -> Unit
+        }
         SiloMenuItem(
-            label = "Switch profile",
+            label = stringResource(CommonR.string.changeAccount_menu),
             icon = Icons.Rounded.SwitchAccount,
-            onClick = {
-                onDismissRequest()
-                onSwitchProfileClick()
-            },
-        )
-        SiloMenuItem(
-            label = stringResource(R.string.change_account_menu),
-            icon = Icons.Rounded.ManageAccounts,
+            iconTint = SiloAccent.Amber,
             onClick = {
                 onDismissRequest()
                 onChangeAccountClick()
             },
         )
         SiloMenuItem(
-            label = "Sign out",
+            label = stringResource(CommonR.string.common_signOut),
             icon = Icons.AutoMirrored.Rounded.Logout,
             destructive = true,
             showDivider = true,

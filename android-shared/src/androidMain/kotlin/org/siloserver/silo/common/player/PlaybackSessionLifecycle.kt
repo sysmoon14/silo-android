@@ -1,15 +1,21 @@
 package org.siloserver.silo.common.player
 
 import android.util.Log
+import androidx.annotation.StringRes
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
+import org.siloserver.silo.common.R
 import org.siloserver.silo.common.diagnostics.DiagnosticsPlaybackLogger
 import org.siloserver.silo.common.diagnostics.DiagnosticsPlaybackSessionRecording
 import org.siloserver.silo.common.diagnostics.DiagnosticsPlaybackSessionRecorder
+import org.siloserver.silo.common.i18n.UiText
 import org.siloserver.silo.model.personal.SyncProgressItem
 import org.siloserver.silo.model.playback.ClientCodecCapabilities
 import org.siloserver.silo.model.playback.ClientPlaybackContext
 import org.siloserver.silo.model.playback.PlaybackSessionResponse
 import org.siloserver.silo.network.ApiResult
 import org.siloserver.silo.network.api.HealthApi
+import org.siloserver.silo.playback.ADMIN_ENDED_PLAYBACK_NOTICE
 import org.siloserver.silo.repository.PersonalDataRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -73,12 +79,13 @@ class PlaybackSessionLifecycle(
     val missingSessionEvents: SharedFlow<MissingSessionRenewal> = _missingSessionEvents.asSharedFlow()
 
     /**
-     * Session ids the server ended for good (410 `playback_session_ended`):
-     * an administrator stopped the session while this player could not be told
-     * over its control socket. The owner leaves playback instead of renewing.
+     * Sessions the server ended for good, with why ([PlaybackServerEnd]): an
+     * administrator stopped the session while this player could not be told
+     * over its control socket, or it stayed paused past the server's limit.
+     * The owner leaves playback instead of renewing.
      */
-    private val _sessionEndedEvents = MutableSharedFlow<String>(extraBufferCapacity = 1)
-    val sessionEndedEvents: SharedFlow<String> = _sessionEndedEvents.asSharedFlow()
+    private val _sessionEndedEvents = MutableSharedFlow<PlaybackSessionEnded>(extraBufferCapacity = 1)
+    val sessionEndedEvents: SharedFlow<PlaybackSessionEnded> = _sessionEndedEvents.asSharedFlow()
 
     /**
      * Mutex protects the small set of mutable transitions we make from
@@ -90,6 +97,9 @@ class PlaybackSessionLifecycle(
     private val mutex = Mutex()
 
     @Volatile private var lastStartParams: StartParams? = null
+
+    /** A restart must read resume data after this title's final progress flush. */
+    fun isCurrentTitle(contentId: String): Boolean = lastStartParams?.contentId == contentId
 
     /** The playing session's start pinned its file (`allow_alternate_versions: false`). */
     val sessionPinsVersion: Boolean get() = lastStartParams?.allowAlternateVersions == false
@@ -217,6 +227,7 @@ class PlaybackSessionLifecycle(
         manageProgress: Boolean = true,
         stopSessionOnStop: Boolean = true,
         deferPublication: Boolean = false,
+        replanOf: String? = null,
         isCurrent: () -> Boolean,
         expectedMetadataOwnerCurrent: suspend () -> Boolean = { true },
     ): Boolean {
@@ -231,7 +242,7 @@ class PlaybackSessionLifecycle(
             } else {
                 null
             }
-            // A protocol-v3 replan keeps the same server session id. Keep its
+            // When a protocol-v3 replan keeps the server session id, keep its
             // reporter alive as well: cancelling an in-flight Ktor POST can
             // leave the server with a truncated JSON body, and the network
             // wrapper turns that local cancellation into a NetworkError. That
@@ -246,10 +257,16 @@ class PlaybackSessionLifecycle(
                 reporterJob = null
             }
             _notice.value = null
-            // A replan, seek or subtitle change keeps the session, and the
-            // server keeps its start's version pin through it; so must a renewal.
-            lastStartParams = if (lastAdoptedSessionId == session.sessionId && params.allowAlternateVersions == null) {
-                params.copy(allowAlternateVersions = lastStartParams?.allowAlternateVersions)
+            // Replans can replace the session id. Read preparation under the
+            // same lock as confirmation so an earlier confirmation also wins.
+            // A fresh start of the same file must not inherit another start.
+            val sameSourceReplan = replanOf != null && replanOf == lastAdoptedSessionId &&
+                lastStartParams?.contentId == params.contentId && lastStartParams?.fileId == params.fileId
+            lastStartParams = if (lastAdoptedSessionId == session.sessionId || sameSourceReplan) {
+                params.copy(
+                    allowAlternateVersions = params.allowAlternateVersions ?: lastStartParams?.allowAlternateVersions,
+                    preparingParty = lastStartParams?.preparingParty == true,
+                )
             } else {
                 params
             }
@@ -566,20 +583,39 @@ class PlaybackSessionLifecycle(
             // away from.
             val sessionId = (_state.value as? SessionState.Active)?.session?.sessionId
                 ?: lastAdoptedSessionId
-            // Fire the final snapshot regardless — even during Reconnecting we
-            // want to durably record where the user was so a fresh login resumes
-            // there.
-            if (!unpublished && flushProgressOnStop) {
+            val flushPosition = flushProgressOnStop && lastStartParams?.preparingParty != true
+            val sequencedStopWithFinalSample =
+                sessionId != null &&
+                    stopActiveSessionOnStop &&
+                    !unpublished &&
+                    flushPosition &&
+                    sessionManager.isSequenced(sessionId)
+            // Sequenced exits journal the final (position, isPaused) directly
+            // into PlaybackStopV2 before any network I/O instead of sending a
+            // separate POST /progress that can fail behind an older pending
+            // sample during a transient outage. Non-sequenced sessions (and
+            // flush-only stops that leave the server session open) keep
+            // flushFinalProgress().
+            if (!unpublished && flushPosition && !sequencedStopWithFinalSample) {
                 flushFinalProgress()
             }
 
             // A failed stop stays in the playback journal, which retries it before the next
             // start; the server expires the session if that never comes.
             if (sessionId != null && stopActiveSessionOnStop) {
-                when (val r = sessionManager.stopSession(sessionId)) {
-                    is ApiResult.Error -> Log.w(TAG, "stopSession error: ${r.code} ${r.message}")
+                val stopResult = if (sequencedStopWithFinalSample) {
+                    sessionManager.stopSession(
+                        sessionId = sessionId,
+                        finalPosition = lastReportedPosition,
+                        finalIsPaused = lastIsPaused,
+                    )
+                } else {
+                    sessionManager.stopSession(sessionId)
+                }
+                when (stopResult) {
+                    is ApiResult.Error -> Log.w(TAG, "stopSession error: ${stopResult.code} ${stopResult.message}")
                     is ApiResult.NetworkError ->
-                        Log.w(TAG, "stopSession network error: ${r.exception}")
+                        Log.w(TAG, "stopSession network error: ${stopResult.exception}")
                     else -> {}
                 }
             }
@@ -680,6 +716,22 @@ class PlaybackSessionLifecycle(
 
     // ---- Internal: progress reporter ----------------------------------------
 
+    /** A canceled preparation never writes progress, including the stop payload. */
+    suspend fun confirmPartyPlayback(sessionId: String, stillMounted: () -> Boolean = { true }): Boolean = mutex.withLock {
+        if (lastAdoptedSessionId != sessionId || !stillMounted()) return@withLock false
+        lastStartParams = lastStartParams?.copy(preparingParty = false)
+        // A subtitle replan can roll back the tracks, but the same session
+        // has already started. Preserve that fact in its rollback snapshot.
+        val pending = pendingActiveSessionPublication
+        val prior = pending?.predecessor
+        if (prior?.lastAdoptedSessionId == sessionId && prior.lastStartParams?.preparingParty == true) {
+            pendingActiveSessionPublication = pending.copy(
+                predecessor = prior.copy(lastStartParams = prior.lastStartParams.copy(preparingParty = false)),
+            )
+        }
+        true
+    }
+
     private fun startProgressReporter() {
         reporterJob?.cancel()
         reporterJob = scope.launch {
@@ -687,6 +739,7 @@ class PlaybackSessionLifecycle(
             while (isActive) {
                 delay(PROGRESS_REPORT_INTERVAL_MS)
                 val sess = (_state.value as? SessionState.Active)?.session ?: continue
+                if (lastStartParams?.preparingParty == true) continue
                 val pos = lastReportedPosition ?: continue
                 val result = sessionManager.reportProgress(
                     sessionId = sess.sessionId,
@@ -709,12 +762,27 @@ class PlaybackSessionLifecycle(
                 // params. Left unguarded, a late answer about episode A does
                 // all of that to episode B.
                 if (!ownsProgressReply(sess.sessionId)) continue
-                if (result.isPlaybackSessionEnded()) {
-                    Log.i(TAG, "reportProgress: the server ended this session; leaving playback")
-                    _sessionEndedEvents.tryEmit(sess.sessionId)
+                // Before the sequenced branch: an ended session must leave,
+                // never turn into "progress pending" or a renewal.
+                val serverEnd = result.playbackServerEnd()
+                if (serverEnd != null) {
+                    Log.i(TAG, "reportProgress: the server ended this session ($serverEnd); leaving playback")
+                    // Worded to survive the hosted scanner, which withholds a
+                    // message where "server" precedes a host-like token.
+                    DiagnosticsPlaybackLogger.sessionEvent("session ended remotely (http 410 ${serverEnd.problemCode})")
+                    _sessionEndedEvents.tryEmit(PlaybackSessionEnded(sess.sessionId, serverEnd))
                     continue
                 }
-                if (sessionManager.isSequenced(sess.sessionId)) {
+                val isSequenced = sessionManager.isSequenced(sess.sessionId)
+                // Before the sequenced branch: a 404 session-missing response means
+                // the server evicted the session (e.g. restart or expiry) and must
+                // renew rather than warn "progress pending" forever.
+                if (isPlaybackSessionMissing(result, sequenced = isSequenced)) {
+                    sequencedFailures = 0
+                    handleSessionMissing(sess.sessionId)
+                    continue
+                }
+                if (isSequenced) {
                     // The journal resends the pending sample on the next tick,
                     // so one failed tick loses nothing. Warn only once failures
                     // persist, not on a single transient one.
@@ -722,7 +790,11 @@ class PlaybackSessionLifecycle(
                         sequencedFailures++
                         Log.w(TAG, "sequenced reportProgress failed ($sequencedFailures): $result")
                         if (sequencedFailures >= SEQUENCED_PROGRESS_WARNING_FAILURES) {
-                            _notice.value = PlayerNotice("Playback progress is pending. The current session will not be replaced.", NoticeTone.Warning)
+                            _notice.value = PlayerNotice(
+                                PROGRESS_PENDING_MESSAGE,
+                                NoticeTone.Warning,
+                                messageRes = R.string.player_notice_progressPending,
+                            )
                         }
                     } else {
                         sequencedFailures = 0
@@ -731,7 +803,6 @@ class PlaybackSessionLifecycle(
                     continue
                 }
                 when {
-                    isPlaybackSessionMissing(result) -> handleSessionMissing(sess.sessionId)
                     result is ApiResult.NetworkError -> {
                         Log.w(TAG, "reportProgress network error: ${result.exception}")
                         beginOutageRecovery(sess)
@@ -784,11 +855,13 @@ class PlaybackSessionLifecycle(
             recoveryJob?.cancel()
             scope.launch(start = CoroutineStart.LAZY) {
                 if (!ownsProgressReply(staleSessionId)) return@launch
-                syncProgressSnapshot(
-                    contentId = params.contentId,
-                    position = persistencePosition,
-                    duration = persistenceDuration,
-                )
+                if (!sessionManager.isSequenced(staleSessionId)) {
+                    syncProgressSnapshot(
+                        contentId = params.contentId,
+                        position = persistencePosition,
+                        duration = persistenceDuration,
+                    )
+                }
                 if (!ownsProgressReply(staleSessionId)) return@launch
                 _missingSessionEvents.emit(
                     MissingSessionRenewal(
@@ -822,6 +895,7 @@ class PlaybackSessionLifecycle(
                 message = OUTAGE_RECONNECT_MESSAGE,
                 tone = NoticeTone.Warning,
                 expiresAtEpochMs = deadline,
+                messageRes = R.string.player_notice_reconnecting,
             )
 
             val diagnosticsRecording = this.diagnosticsRecording
@@ -871,11 +945,12 @@ class PlaybackSessionLifecycle(
                 if (!ownsRecoveredSession(recoveredSessionId)) return@launch
                 Log.w(TAG, "Outage recovery exhausted for playback session")
                 DiagnosticsPlaybackLogger.sessionEvent("session reconnect failed")
-                _state.value = SessionState.Failed(OUTAGE_TIMEOUT_MESSAGE)
+                _state.value = SessionState.Failed(OUTAGE_TIMEOUT_MESSAGE, R.string.player_error_serverTimedOut)
                 _notice.value = PlayerNotice(
                     message = OUTAGE_TIMEOUT_MESSAGE,
                     tone = NoticeTone.Warning,
                     expiresAtEpochMs = null,
+                    messageRes = R.string.player_error_serverTimedOut,
                 )
             }.also { outageJob = it }
         }
@@ -938,10 +1013,16 @@ class PlaybackSessionLifecycle(
         }
     }
 
-    private fun isPlaybackSessionMissing(result: ApiResult<*>): Boolean {
+    private fun isPlaybackSessionMissing(
+        result: ApiResult<*>,
+        sequenced: Boolean = false,
+    ): Boolean {
         val error = result as? ApiResult.Error ?: return false
-        return error.code == 404 &&
-            (error.error == "playback_session_not_found" || error.message == "Playback session not found")
+        return error.code == 404 && (
+            error.error == "playback_session_not_found" ||
+                error.detail == "Playback session not found" ||
+                (sequenced && error.error == "not_found")
+            )
     }
 
     private fun nowMs(): Long = System.currentTimeMillis()
@@ -960,8 +1041,14 @@ class PlaybackSessionLifecycle(
         const val OUTAGE_MAX_DELAY_MS: Long = 8_000L
         const val OUTAGE_TIMEOUT_MS: Long = 90_000L
 
+        /** English of [R.string.player_notice_progressPending], kept for logs and tests. */
+        const val PROGRESS_PENDING_MESSAGE: String =
+            "Playback progress is pending. The current session will not be replaced."
+
+        /** English of [R.string.player_notice_reconnecting], kept for logs and tests. */
         const val OUTAGE_RECONNECT_MESSAGE: String =
             "Reconnecting. Playback will resume automatically."
+        /** English of [R.string.player_error_serverTimedOut], kept for logs and tests. */
         const val OUTAGE_TIMEOUT_MESSAGE: String =
             "The server did not come back online in time."
     }
@@ -985,7 +1072,14 @@ sealed interface SessionState {
         val deadlineEpochMs: Long,
         val tone: NoticeTone = NoticeTone.Warning,
     ) : SessionState
-    data class Failed(val message: String) : SessionState
+    /**
+     * [message] is the English (or server) text, kept for logs and comparisons;
+     * when [messageRes] is set, the UI shows that catalog string instead.
+     */
+    data class Failed(
+        val message: String,
+        @StringRes val messageRes: Int? = null,
+    ) : SessionState
 }
 
 /** Severity / styling tone for a [PlayerNotice]. */
@@ -994,12 +1088,25 @@ enum class NoticeTone { Info, Warning }
 /**
  * UI surface for transient player banners. `null` from the [PlaybackSessionLifecycle.notice]
  * StateFlow means "show nothing".
+ *
+ * [message] is the text as built (already translated when a composable built
+ * it, English when this lifecycle did). When [messageRes] is set, show that
+ * catalog string instead: read the text through [text], not [message].
  */
 data class PlayerNotice(
     val message: String,
     val tone: NoticeTone,
     val expiresAtEpochMs: Long? = null,
+    @StringRes val messageRes: Int? = null,
 )
+
+/** The text to show for this notice: the catalog string when there is one, else [PlayerNotice.message]. */
+@Composable
+fun PlayerNotice.text(): String = messageRes?.let { stringResource(it) } ?: message
+
+/** The text to show for a failed session: the catalog string when there is one, else the message. */
+@Composable
+fun SessionState.Failed.text(): String = messageRes?.let { stringResource(it) } ?: message
 
 /**
  * Durable inputs for renewing a server-side session that disappeared.
@@ -1035,12 +1142,40 @@ data class StartParams(
      * session's.
      */
     val allowAlternateVersions: Boolean? = null,
+    val preparingParty: Boolean = false,
 )
 
 /**
- * Whether the server ended the playback session for good: 410
- * `playback_session_ended`, its answer once an administrator stopped a player
- * that could not be told directly. Renewing would undo that stop.
+ * Why the server ended a playback session for good. Each is a 410 problem
+ * [problemCode] that progress and replans answer once the session is over;
+ * renewing would undo the stop.
  */
-fun ApiResult<*>.isPlaybackSessionEnded(): Boolean =
-    this is ApiResult.Error && code == 410 && error == "playback_session_ended"
+enum class PlaybackServerEnd(val problemCode: String) {
+    /** An administrator stopped a player that could not be told directly. */
+    ADMIN("playback_session_ended"),
+
+    /**
+     * The session stayed paused past the server's limit. Only an attempt that
+     * advertised `paused_timeout_v1` gets this answer; others get [ADMIN]'s.
+     */
+    PAUSED_TIMEOUT("playback_session_paused_timeout"),
+    ;
+
+    /** The notice the player shows as it leaves. */
+    val exitNotice: UiText
+        get() = when (this) {
+            ADMIN -> UiText.Raw(ADMIN_ENDED_PLAYBACK_NOTICE)
+            PAUSED_TIMEOUT -> UiText.Res(R.string.player_notice_pausedTimeout)
+        }
+}
+
+/** A session [PlaybackSessionLifecycle] learned the server ended, and why. */
+data class PlaybackSessionEnded(val sessionId: String, val end: PlaybackServerEnd)
+
+/** Why the server ended the playback session for good, or null when this answer does not say it did. */
+fun ApiResult<*>.playbackServerEnd(): PlaybackServerEnd? =
+    (this as? ApiResult.Error)?.takeIf { it.code == 410 }
+        ?.let { error -> PlaybackServerEnd.entries.firstOrNull { it.problemCode == error.error } }
+
+/** Whether the server ended the playback session for good ([playbackServerEnd]). */
+fun ApiResult<*>.isPlaybackSessionEnded(): Boolean = playbackServerEnd() != null

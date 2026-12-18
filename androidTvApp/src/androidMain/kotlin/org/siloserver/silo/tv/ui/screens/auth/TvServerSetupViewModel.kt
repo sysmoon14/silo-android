@@ -2,7 +2,9 @@ package org.siloserver.silo.tv.ui.screens.auth
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import org.siloserver.silo.common.R as CommonR
 import org.siloserver.silo.common.discovery.DiscoveredServer
+import org.siloserver.silo.common.i18n.UiText
 import org.siloserver.silo.common.network.CleartextConsentStore
 import org.siloserver.silo.common.network.ServerSetupScheme
 import org.siloserver.silo.common.network.ServerSetupValidationException
@@ -12,6 +14,7 @@ import org.siloserver.silo.common.network.cleartextOrigin
 import org.siloserver.silo.model.auth.SetupStatusResponse
 import org.siloserver.silo.model.auth.SignupStatusResponse
 import org.siloserver.silo.model.server.ServerContract
+import org.siloserver.silo.network.apiv2.ApiV2Probe
 import org.siloserver.silo.network.apiv2.ApiV2ProbeResult
 import org.siloserver.silo.repository.CONTRACT_PROVEN_BY_V2_RESPONSE
 import org.siloserver.silo.network.ApiResult
@@ -29,14 +32,14 @@ data class TvServerSetupUiState(
     val port: String = "",
     val showsAdvancedOptions: Boolean = false,
     val isLoading: Boolean = false,
-    val error: String? = null,
+    val error: UiText? = null,
     /** Destination after a successful server probe; consumed by the screen. */
     val navigateTo: TvServerSetupDestination? = null,
     val pendingCleartextUrl: String? = null,
     /** The found server being connected to, so its row can show progress while [isLoading]. */
     val connectingServerUrl: String? = null,
     /** A failure connecting to a found server; shown beside the found list, not on the address field. */
-    val discoveryError: String? = null,
+    val discoveryError: UiText? = null,
 ) {
     /** True when the entered address will connect over unencrypted HTTP.
      *  Informational only — does not block LAN/IP connections. */
@@ -67,7 +70,7 @@ internal sealed class TvServerSetupProbeResult {
         val contract: ServerContract? = null,
     ) : TvServerSetupProbeResult()
 
-    data class Failure(val message: String) : TvServerSetupProbeResult()
+    data class Failure(val message: UiText) : TvServerSetupProbeResult()
 }
 
 /**
@@ -145,7 +148,8 @@ class TvServerSetupViewModel(
         val candidates = try {
             candidateUrls(current)
         } catch (error: ServerSetupValidationException) {
-            _uiState.update { it.copy(error = error.message) }
+            // The address parser's own wording (common/network).
+            _uiState.update { it.copy(error = error.message?.let(UiText::Raw)) }
             return
         }
         connect(candidates, found = null)
@@ -239,7 +243,7 @@ class TvServerSetupViewModel(
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        error = "Could not safely identify this HTTP server.",
+                        error = UiText.Res(CommonR.string.setup_error_cleartextIdentity),
                         pendingCleartextUrl = null,
                         navigateTo = null,
                     )
@@ -309,11 +313,18 @@ internal suspend fun probeTvServerSetupCandidates(
         val isLastCandidate = index == candidates.lastIndex
 
         // One contract probe per established connection: a v1-only server is
-        // the explicit update-server state, never a v1 retry.
+        // the explicit update-server state, never a v1 retry, and Silo's
+        // Jellyfin compatibility listener tells the viewer to use the main
+        // Silo server address instead.
         val probe = probeContract(candidate)
+        if (probe is ApiV2ProbeResult.JellyfinCompatEndpoint) {
+            return TvServerSetupProbeResult.Failure(
+                message = UiText.Res(CommonR.string.setup_error_jellyfinCompat),
+            )
+        }
         if (probe is ApiV2ProbeResult.UpdateServer) {
             return TvServerSetupProbeResult.Failure(
-                message = ServerContract.UPDATE_REQUIRED_MESSAGE,
+                message = ServerContract.UPDATE_REQUIRED_TEXT,
             )
         }
         // Anything else the probe said (V2, a transient failure, or a timeout)
@@ -333,12 +344,17 @@ internal suspend fun probeTvServerSetupCandidates(
                 }
             }
             is ApiResult.Error -> {
+                if (result.error == ApiV2Probe.JELLYFIN_COMPAT_ENDPOINT_PROBLEM) {
+                    return TvServerSetupProbeResult.Failure(
+                        message = UiText.Res(CommonR.string.setup_error_jellyfinCompat),
+                    )
+                }
                 if (!isLastCandidate) continue
                 // A bare HTTP error (a 404 from something that isn't Silo)
                 // carries no message; fall back to Apple TV's wording.
                 return TvServerSetupProbeResult.Failure(
                     message = result.message.takeIf { it.isNotBlank() }
-                        ?.let { "Could not reach server: $it" }
+                        ?.let { UiText.Res(CommonR.string.tvSignIn_server_unreachableWithReason, listOf(it)) }
                         ?: NETWORK_ERROR_MESSAGE,
                 )
             }
@@ -366,4 +382,4 @@ internal suspend fun probeTvServerSetupCandidates(
     )
 }
 
-private const val NETWORK_ERROR_MESSAGE = "Could not reach a Silo server at that address."
+private val NETWORK_ERROR_MESSAGE = UiText.Res(CommonR.string.setup_error_unreachable)

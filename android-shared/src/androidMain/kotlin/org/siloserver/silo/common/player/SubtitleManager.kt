@@ -1,8 +1,15 @@
 package org.siloserver.silo.common.player
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.net.Uri
+import android.text.SpannableStringBuilder
+import android.text.TextUtils
 import android.util.Log
 import android.view.Gravity
 import android.view.View
@@ -30,12 +37,14 @@ import org.siloserver.silo.model.playback.PlayerSubtitleInfo
 import org.siloserver.silo.model.playback.SubtitleIdentity
 import org.siloserver.silo.model.settings.SubtitleAppearance
 import org.siloserver.silo.model.settings.SubtitleBackgroundStylePreset
+import org.siloserver.silo.model.settings.SubtitleBrightness
 import org.siloserver.silo.model.settings.SubtitleFontSizePreset
 import org.siloserver.silo.model.settings.SubtitlePositionPreset
 import org.siloserver.silo.playback.downloadedSubtitleArtifactTrackId
 import org.siloserver.silo.playback.subtitleLabelIndicatesHearingImpaired
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
@@ -86,6 +95,25 @@ class SubtitleManager(
             if (field == value) return
             field = value
             videoRectSyncs.values.forEach { it.appearance = value }
+        }
+
+    /**
+     * Subtitle brightness in percent ([SubtitleBrightness.MIN]..100) last
+     * handed to [applyAppearance]. Text cues take it through the caption
+     * style; bitmap cues are redrawn dimmed by the sync.
+     */
+    private var brightness: Int = SubtitleBrightness.MAX
+        set(value) {
+            if (field == value) return
+            field = value
+            videoRectSyncs.values.forEach { it.brightness = value }
+        }
+
+    /** The text styles [applyAppearance] built; the cue forwarding picks one per cue group. */
+    private var captionStyles: SubtitleCaptionStyles? = null
+        set(value) {
+            field = value
+            videoRectSyncs.values.forEach { it.captionStyles = value }
         }
 
     /**
@@ -264,15 +292,28 @@ class SubtitleManager(
      *
      * Bitmap cues (PGS/DVB) take Position and Size only, and not through this
      * view-level API at all — see [remapBitmapCue].
+     *
+     * [brightness] (percent, 10..100) dims every kind of cue without changing
+     * its opacity: the text style's colours, bitmap cues' pixels, and the
+     * libass overlay. The caller picks it for the dynamic range on screen.
      */
-    fun applyAppearance(playerView: PlayerView, appearance: SubtitleAppearance) {
+    fun applyAppearance(
+        playerView: PlayerView,
+        appearance: SubtitleAppearance,
+        brightness: Int = SubtitleBrightness.MAX,
+    ) {
         val subtitleView = playerView.subtitleView ?: return
+        val safeBrightness = brightness.coerceIn(SubtitleBrightness.MIN, SubtitleBrightness.MAX)
+        libassBridge?.setBrightness(safeBrightness / 100f)
         libassBridge?.attachTo(subtitleView)
         val safe = appearance.sanitized()
         this.appearance = safe
+        // Before the caption styles below: each sync re-forwards the cue on
+        // screen when either changes, so a paused PGS cue dims at once.
+        this.brightness = safeBrightness
 
         val captionStyle = try {
-            buildCaptionStyle(safe)
+            buildCaptionStyle(safe, safeBrightness)
         } catch (_: NumberFormatException) {
             // Defense-in-depth: fall back to default white-on-transparent.
             CaptionStyleCompat(
@@ -288,6 +329,13 @@ class SubtitleManager(
         subtitleView.setApplyEmbeddedStyles(false)
         subtitleView.setApplyEmbeddedFontSizes(false)
         subtitleView.setStyle(captionStyle)
+        // After setStyle: assigning re-forwards the cue on screen, which picks
+        // the Arabic style when that cue needs it.
+        captionStyles = SubtitleCaptionStyles(
+            text = captionStyle,
+            arabic = ArabicSubtitleTypeface.forFamily(subtitleView.context, safe.fontFamily)
+                ?.let { captionStyle.withTypeface(it) },
+        )
         applyAndroidSubtitleTextSize(
             subtitleView,
             androidSubtitleTextSize(presentation, safe.fontSize),
@@ -299,6 +347,20 @@ class SubtitleManager(
         // past the picture, which only the sync knows.
         subtitleView.setBottomPaddingFraction(bottomPaddingFor(safe.position))
         syncSubtitleVideoBounds(playerView)
+    }
+
+    /**
+     * Pads the cue canvas's bottom by [liftPx] so Media3's text cues sit above
+     * on-screen controls; 0 removes the lift. The libass overlay is scaled
+     * evenly to fit above the padding instead, so the whole ASS script stays
+     * readable and in proportion rather than having its bottom dialogue
+     * clipped away while the controls show.
+     */
+    fun liftTextCues(subtitleView: SubtitleView, liftPx: Int) {
+        if (subtitleView.paddingBottom != liftPx) {
+            subtitleView.setPadding(subtitleView.paddingLeft, subtitleView.paddingTop, subtitleView.paddingRight, liftPx)
+        }
+        libassBridge?.fitOverlayAboveHostPadding(subtitleView)
     }
 
     /**
@@ -319,6 +381,8 @@ class SubtitleManager(
                 it.letterbox = letterbox
                 it.titleSafeFraction = titleSafeFraction
                 it.appearance = appearance
+                it.brightness = brightness
+                it.captionStyles = captionStyles
                 videoRectSyncs[playerView] = it
             }
         } else {
@@ -327,15 +391,22 @@ class SubtitleManager(
         sync.updateAndReconcileAfterLayout()
     }
 
-    private fun buildCaptionStyle(appearance: SubtitleAppearance): CaptionStyleCompat {
+    private fun buildCaptionStyle(appearance: SubtitleAppearance): CaptionStyleCompat =
+        buildCaptionStyle(appearance, SubtitleBrightness.MAX)
+
+    /**
+     * [brightness] scales the RGB of the text, box and edge colours and leaves
+     * their alpha alone, so dimming never makes a subtitle more transparent.
+     */
+    private fun buildCaptionStyle(appearance: SubtitleAppearance, brightness: Int): CaptionStyleCompat {
         val foregroundAlpha = appearance.textOpacity.coerceIn(1, 100) * 255 / 100
-        val foreground = parseHexColor(appearance.fontColor, foregroundAlpha)
+        val foreground = scaleSubtitleColorBrightness(parseHexColor(appearance.fontColor, foregroundAlpha), brightness)
         val backgroundAlpha = if (appearance.backgroundStyle == SubtitleBackgroundStylePreset.Box) {
             (appearance.backgroundOpacity.coerceIn(0, 100) * 255 / 100)
         } else {
             0
         }
-        val background = parseHexColor(appearance.backgroundColor, backgroundAlpha)
+        val background = scaleSubtitleColorBrightness(parseHexColor(appearance.backgroundColor, backgroundAlpha), brightness)
         val edgeType = when {
             appearance.backgroundStyle == SubtitleBackgroundStylePreset.Shadow ->
                 CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW
@@ -344,7 +415,7 @@ class SubtitleManager(
             appearance.textOutline -> CaptionStyleCompat.EDGE_TYPE_OUTLINE
             else -> CaptionStyleCompat.EDGE_TYPE_NONE
         }
-        val edgeColor = parseHexColor(appearance.textOutlineColor)
+        val edgeColor = scaleSubtitleColorBrightness(parseHexColor(appearance.textOutlineColor), brightness)
         val typeface = typefaceFor(appearance.fontFamily)
         // Box renders through windowColor: Media3's SubtitlePainter draws the
         // window as one block behind the whole cue with INNER_PADDING_RATIO
@@ -370,6 +441,9 @@ class SubtitleManager(
             else -> Typeface.create(family, Typeface.NORMAL)
         }
     }
+
+    private fun CaptionStyleCompat.withTypeface(typeface: Typeface) =
+        CaptionStyleCompat(foregroundColor, backgroundColor, windowColor, edgeType, edgeColor, typeface)
 
     private fun bottomPaddingFor(position: SubtitlePositionPreset): Float =
         subtitleBottomPaddingFraction(position, titleSafeFraction)
@@ -694,6 +768,159 @@ internal fun remapDefaultTextCuePlacements(
 }
 
 /**
+ * Draws text cues that are on screen at the same time one above the other
+ * instead of on top of each other.
+ *
+ * Media3 1.11.0's `SubtitlePainter` places each cue on its own: every cue
+ * without a line lands on the same bottom spot, and nothing moves one cue out
+ * of another's way. Two captions shown at once (a name card and the dialogue
+ * beside it, or two speakers) were drawn over each other. Media3's WebVTT
+ * parser numbers the cues it parses together `-1, -2, …` to stack them, but
+ * neither stream path gives it the chance: embedded SubRip arrives one cue per
+ * sample with no line, and
+ * [org.siloserver.silo.common.player.subtitle.StreamingWebvttExtractor] parses
+ * each block alone, so every cue gets the default `line = -1`.
+ *
+ * Cues that carry default placement and otherwise lay out the same way are
+ * joined into one cue, so the painter lays them out as one block. Default
+ * placement means no line, or a line in Media3's own `-1, -2, …` run with the
+ * default anchor. CEA-608 rows (the bottom row is -2) and an author's
+ * `line:-3` next to a default cue are real placements and stay where they
+ * are. The block keeps the default placement, so
+ * [remapDefaultTextCuePlacement] still applies the Position preset to it.
+ *
+ * A caption that stays on screen keeps its line, the way a browser keeps a
+ * WebVTT cue box it has already placed: a new caption takes the line a
+ * finished one left, bottom first, and otherwise goes on top. A name card
+ * shown across two back-to-back lines of dialogue therefore stays above them
+ * instead of trading places with each new line. A caption left alone drops to
+ * the bottom like any single caption and keeps that line when the next one
+ * arrives, so a gap between two lines of dialogue moves the card once rather
+ * than down and back up at every gap. Captions that appear together are
+ * ordered as the WebVTT rules order them, earliest at the bottom.
+ *
+ * Authored placements, bitmap cues, vertical text and empty cues are left
+ * alone. A repeat of a caption already in the block is dropped: drawn in the
+ * same place it was invisible, and stacked it would show twice.
+ *
+ * Keep one stacker per player view: [stack] remembers the order it last drew.
+ */
+@UnstableApi
+internal class SimultaneousTextCueStacker {
+    /** The bottom-up order each block was last drawn in, by [stackLayoutKey]. */
+    private var lastOrders: Map<Cue, List<Cue>> = emptyMap()
+
+    fun stack(cueGroup: CueGroup): CueGroup {
+        val blocks = cueGroup.cues.withIndex()
+            .filter { (_, cue) -> hasDefaultStackPlacement(cue) }
+            .groupBy { (_, cue) -> stackLayoutKey(cue) }
+        val orders = HashMap<Cue, List<Cue>>(blocks.size)
+        val stackedAt = HashMap<Int, Cue>()
+        val joinedAway = HashSet<Int>()
+        for ((key, block) in blocks) {
+            val cues = block.map { it.value }
+            if (!hasMedia3LineNumbering(cues)) continue
+            val order = bottomUpOrder(cues, lastOrders[key].orEmpty())
+            orders[key] = order
+            if (cues.size < 2) continue
+            val first = block.minOf { it.index }
+            stackedAt[first] = joinBottomUp(order, cues)
+            block.forEach { if (it.index != first) joinedAway += it.index }
+        }
+        lastOrders = orders
+        if (stackedAt.isEmpty()) return cueGroup
+        val stacked = cueGroup.cues.mapIndexedNotNull { i, cue ->
+            if (i in joinedAway) null else stackedAt[i] ?: cue
+        }
+        return CueGroup(stacked, cueGroup.presentationTimeUs)
+    }
+}
+
+/**
+ * The bottom-up order for one block's [current] cues, one per caption text.
+ * Captions already showing keep their places in [last]; new ones fill the
+ * places of finished ones, bottom first, then go on top. A caption is matched
+ * by its text: within a block only text and line differ, and Media3 renumbers
+ * the lines of the cues it stacks as earlier ones end. New captions keep their
+ * own order: Media3 numbers the cues it stacks -1 (earliest), -2, …; otherwise
+ * the group's order is start time, as MergingCuesResolver builds it.
+ */
+@UnstableApi
+private fun bottomUpOrder(current: List<Cue>, last: List<Cue>): List<Cue> {
+    fun List<Cue>.withTextOf(cue: Cue) = firstOrNull { TextUtils.equals(it.text, cue.text) }
+    val captions = current.distinctBy { it.text.toString() }
+    val arriving = captions.filter { last.withTextOf(it) == null }.sortedBy(::stackRank).iterator()
+    val order = ArrayList<Cue>(captions.size)
+    for (shown in last) {
+        val still = captions.withTextOf(shown)
+        when {
+            still != null -> order += still
+            arriving.hasNext() -> order += arriving.next()
+        }
+    }
+    arriving.forEach { order += it }
+    return order
+}
+
+/**
+ * One cue showing [bottomUp] as lines of a block, the first at the bottom. The
+ * block sits where the lowest of [block]'s cues asked to.
+ */
+@UnstableApi
+private fun joinBottomUp(bottomUp: List<Cue>, block: List<Cue>): Cue {
+    val joined = SpannableStringBuilder()
+    bottomUp.asReversed().forEachIndexed { i, cue ->
+        if (i > 0) joined.append('\n')
+        joined.append(cue.text)
+    }
+    val builder = bottomUp.first().buildUpon().setText(joined)
+    if (block.none { it.line == Cue.DIMEN_UNSET }) {
+        builder.setLine(block.maxOf { it.line }, Cue.LINE_TYPE_NUMBER)
+    }
+    return builder.build()
+}
+
+/**
+ * Whether [cue] may join a block: text that draws something, with no line or a
+ * negative whole line number and the default anchor. Empty text draws nothing
+ * on its own, so joining it would only add a blank line.
+ */
+@UnstableApi
+private fun hasDefaultStackPlacement(cue: Cue): Boolean {
+    if (cue.bitmap != null || cue.text.isNullOrBlank()) return false
+    if (cue.verticalType != Cue.TYPE_UNSET) return false
+    if (cue.line == Cue.DIMEN_UNSET) return true
+    return cue.lineType == Cue.LINE_TYPE_NUMBER &&
+        cue.line < 0f &&
+        cue.line == floor(cue.line) &&
+        (cue.lineAnchor == Cue.TYPE_UNSET || cue.lineAnchor == Cue.ANCHOR_TYPE_START)
+}
+
+/**
+ * Whether the numbered lines in [block] are exactly Media3's stacking run
+ * `-1, -2, …, -n`, which `WebvttSubtitle` gives cues it parsed without a line.
+ * Unplaced cues count as part of it. CEA-608 rows never use -1, and an
+ * author's `line:-3` beside a default cue leaves a gap, so both are left alone.
+ */
+@UnstableApi
+private fun hasMedia3LineNumbering(block: List<Cue>): Boolean {
+    val lines = block.mapNotNullTo(HashSet()) { cue -> cue.line.takeIf { it != Cue.DIMEN_UNSET } }
+    return (1..lines.size).all { -it.toFloat() in lines }
+}
+
+/** Everything about a cue's layout except its text and its line. */
+@UnstableApi
+private fun stackLayoutKey(cue: Cue): Cue = cue.buildUpon()
+    .setText("")
+    .setLine(Cue.DIMEN_UNSET, Cue.TYPE_UNSET)
+    .setLineAnchor(Cue.TYPE_UNSET)
+    .build()
+
+/** 1 for the bottom line, 2 for the one above it, and so on. */
+@UnstableApi
+private fun stackRank(cue: Cue): Float = if (cue.line == Cue.DIMEN_UNSET) 1f else -cue.line
+
+/**
  * Vertical placement of the caption block, expressed the way Media3 wants it:
  * the fraction of the subtitle surface left free BELOW the caption.
  *
@@ -857,8 +1084,23 @@ internal fun remapBitmapCue(
     titleSafeFraction: Float,
     bottomPaddingFraction: Float =
         subtitleBottomPaddingFraction(appearance.position, titleSafeFraction),
+    brightness: Int = SubtitleBrightness.MAX,
+    dimBitmap: (Bitmap, Int) -> Bitmap = ::dimSubtitleBitmap,
 ): Cue {
-    if (cue.bitmap == null) return cue
+    val source = cue.bitmap ?: return cue
+    // Geometry and brightness are independent: a cue whose fractions are
+    // unusable still dims.
+    val placed = remapBitmapCueGeometry(cue, appearance, bottomPaddingFraction)
+    if (brightness >= SubtitleBrightness.MAX) return placed
+    return placed.buildUpon().setBitmap(dimBitmap(source, brightness)).build()
+}
+
+@UnstableApi
+private fun remapBitmapCueGeometry(
+    cue: Cue,
+    appearance: SubtitleAppearance,
+    bottomPaddingFraction: Float,
+): Cue {
     val width = cue.size.takeIf(::isUsableCueFraction) ?: return cue
     val height = cue.bitmapHeight.takeIf(::isUsableCueFraction) ?: return cue
     val position = cue.position.takeIf { it.isFinite() && it >= 0f && it <= 1f } ?: return cue
@@ -925,6 +1167,60 @@ internal fun remapBitmapCue(
 private fun isUsableCueFraction(value: Float): Boolean =
     value.isFinite() && value > 0f && value <= 1f
 
+/**
+ * Multiplies [color]'s red, green and blue by [brightness] percent and keeps
+ * its alpha, so a dimmed colour is darker but exactly as opaque.
+ */
+internal fun scaleSubtitleColorBrightness(color: Int, brightness: Int): Int {
+    if (brightness >= SubtitleBrightness.MAX) return color
+    val scale = brightness.coerceIn(0, SubtitleBrightness.MAX) / 100f
+    fun channel(shift: Int): Int = (((color ushr shift) and 0xFF) * scale).roundToInt().coerceIn(0, 255) shl shift
+    return (color and 0xFF000000.toInt()) or channel(16) or channel(8) or channel(0)
+}
+
+/**
+ * [source] redrawn with its colour channels scaled to [brightness] percent and
+ * its alpha untouched. A new bitmap the size of the cue; [BitmapCueDimmer]
+ * keeps it so the same cue is not redrawn on every forward.
+ */
+internal fun dimSubtitleBitmap(source: Bitmap, brightness: Int): Bitmap {
+    val scale = brightness.coerceIn(0, SubtitleBrightness.MAX) / 100f
+    val out = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+    val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+        colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setScale(scale, scale, scale, 1f) })
+    }
+    Canvas(out).drawBitmap(source, 0f, 0f, paint)
+    return out
+}
+
+/**
+ * The dimmed copies of the bitmap cues on screen, keyed by the source bitmap's
+ * identity and the brightness. Holding them means a re-forward (a layout pass,
+ * a position change) reuses the copy instead of redrawing it; [retainOnly]
+ * drops the copies of cues that have left the screen.
+ */
+internal class BitmapCueDimmer(
+    private val dim: (Bitmap, Int) -> Bitmap = ::dimSubtitleBitmap,
+) {
+    private class Entry(val source: Bitmap, val brightness: Int, val dimmed: Bitmap)
+
+    private val entries = ArrayList<Entry>(2)
+
+    fun dimmed(source: Bitmap, brightness: Int): Bitmap {
+        entries.firstOrNull { it.source === source && it.brightness == brightness }?.let { return it.dimmed }
+        entries.removeAll { it.source === source }
+        return dim(source, brightness).also { entries += Entry(source, brightness, it) }
+    }
+
+    fun retainOnly(cues: List<Cue>) {
+        entries.removeAll { entry -> cues.none { it.bitmap === entry.source } }
+    }
+
+    fun clear() = entries.clear()
+
+    internal val size: Int get() = entries.size
+}
+
 @UnstableApi
 internal fun remapBitmapCues(
     cueGroup: CueGroup,
@@ -932,11 +1228,13 @@ internal fun remapBitmapCues(
     titleSafeFraction: Float,
     bottomPaddingFraction: Float =
         subtitleBottomPaddingFraction(appearance.position, titleSafeFraction),
+    brightness: Int = SubtitleBrightness.MAX,
+    dimBitmap: (Bitmap, Int) -> Bitmap = ::dimSubtitleBitmap,
 ): CueGroup {
     if (cueGroup.cues.isEmpty()) return cueGroup
     var changed = false
     val mapped = cueGroup.cues.map { original ->
-        val next = remapBitmapCue(original, appearance, titleSafeFraction, bottomPaddingFraction)
+        val next = remapBitmapCue(original, appearance, titleSafeFraction, bottomPaddingFraction, brightness, dimBitmap)
         if (next !== original) changed = true
         next
     }
@@ -962,6 +1260,20 @@ internal fun neutralizeFullWidthCueSizes(cueGroup: CueGroup): CueGroup {
  * parent is declining the geometry and retrying would only spin.
  */
 private const val MAX_SUBTITLE_RELAYOUT_ATTEMPTS = 3
+
+/**
+ * The text cue styles for one appearance: [arabic] has the bundled Arabic face
+ * ([ArabicSubtitleTypeface]) and draws any cue group with Arabic letters;
+ * [text] draws the rest. [arabic] is null when the family has no Arabic face.
+ */
+@UnstableApi
+private class SubtitleCaptionStyles(
+    val text: CaptionStyleCompat,
+    val arabic: CaptionStyleCompat?,
+) {
+    fun forCues(cues: List<Cue>): CaptionStyleCompat =
+        if (arabic != null && cues.any { ArabicSubtitleTypeface.appliesTo(it.text) }) arabic else text
+}
 
 @UnstableApi
 private class SubtitleVideoRectSync(
@@ -1041,6 +1353,16 @@ private class SubtitleVideoRectSync(
             reforwardLastCues()
         }
 
+    /** Percent; below 100 bitmap cues are forwarded as dimmed copies ([bitmapDimmer]). */
+    var brightness: Int = SubtitleBrightness.MAX
+        set(value) {
+            if (field == value) return
+            field = value
+            reforwardLastCues()
+        }
+
+    private val bitmapDimmer = BitmapCueDimmer()
+
     /**
      * The bottom padding fraction [applyRect] resolved for the current canvas,
      * shared by the text path (`SubtitleView.setBottomPaddingFraction`) and the
@@ -1054,8 +1376,26 @@ private class SubtitleVideoRectSync(
             reforwardLastCues()
         }
 
+    /**
+     * The style this sync last applied. [SubtitleManager.applyAppearance] also
+     * sets the text style directly, but each call builds new style objects, so
+     * the identity check below can't skip a style the view doesn't have.
+     */
+    private var appliedCaptionStyle: CaptionStyleCompat? = null
+
+    /** Set by [SubtitleManager.applyAppearance]; re-forwards so the cue on screen takes the new face. */
+    var captionStyles: SubtitleCaptionStyles? = null
+        set(value) {
+            if (field === value) return
+            field = value
+            reforwardLastCues()
+        }
+
     /** The last group received from the player, BEFORE any transformation. */
     private var lastCueGroup: CueGroup? = null
+
+    /** Keeps captions that stay on screen on their lines; see [SimultaneousTextCueStacker]. */
+    private val cueStacker = SimultaneousTextCueStacker()
 
     var isDisposed: Boolean = false
         private set
@@ -1194,15 +1534,26 @@ private class SubtitleVideoRectSync(
         val subtitleView = playerView.subtitleView ?: return
         val cues = remapBitmapCues(
             cueGroup = remapDefaultTextCuePlacements(
-                cueGroup = neutralizeFullWidthCueSizes(cueGroup),
+                cueGroup = cueStacker.stack(neutralizeFullWidthCueSizes(cueGroup)),
                 position = appearance.position,
             ),
             appearance = appearance,
             titleSafeFraction = titleSafeFraction,
             bottomPaddingFraction = canvasBottomPaddingFraction
                 ?: subtitleBottomPaddingFraction(appearance.position, titleSafeFraction),
+            brightness = brightness,
+            dimBitmap = bitmapDimmer::dimmed,
         ).cues
+        bitmapDimmer.retainOnly(cueGroup.cues)
         logSubtitleCueGeometry(cues)
+        // setStyle re-renders the cues on screen, so skip it when the style
+        // the group needs is already applied.
+        captionStyles?.forCues(cues)?.let { style ->
+            if (style !== appliedCaptionStyle) {
+                subtitleView.setStyle(style)
+                appliedCaptionStyle = style
+            }
+        }
         subtitleView.setCues(cues)
     }
 
@@ -1626,6 +1977,7 @@ private class SubtitleVideoRectSync(
         observedPlayer = null
         // Cues hold decoded bitmaps; do not outlive the view they were for.
         lastCueGroup = null
+        bitmapDimmer.clear()
         playerView?.removeOnLayoutChangeListener(this)
         playerView?.removeOnAttachStateChangeListener(this)
         contentFrameRef.get()?.removeOnLayoutChangeListener(this)
@@ -1868,6 +2220,6 @@ private fun logSubtitleCueGeometry(cues: List<Cue>) {
             " lineType=" + cue.lineType +
             " lineAnchor=" + cue.lineAnchor +
             " textAlignment=" + cue.textAlignment +
-            " text=" + cue.text?.toString()?.take(28),
+            " text=" + cue.text?.toString()?.take(28), // i18n-ignore
     )
 }

@@ -8,6 +8,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
+import java.time.ZoneId
+import org.siloserver.silo.common.R as CommonR
+import org.siloserver.silo.common.i18n.LocaleFormat
+import org.siloserver.silo.common.i18n.LocaleInteger
+import org.siloserver.silo.common.i18n.currentFormatLocale
+import org.siloserver.silo.model.catalog.EpisodeLabel
 import org.siloserver.silo.model.catalog.ExternalRatings
 import org.siloserver.silo.model.catalog.ItemDetail
 import org.siloserver.silo.model.catalog.OverlaySummary
@@ -17,6 +24,7 @@ import org.siloserver.silo.model.section.ResolvedSection
 import org.siloserver.silo.model.section.SectionItem
 import org.siloserver.silo.model.settings.EpisodeSpoilerPrefs
 import org.siloserver.silo.model.settings.EpisodeSpoilers
+import org.siloserver.silo.tv.ui.util.tvArtworkAspectRatioForMediaType
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -43,7 +51,7 @@ data class TvMarqueeContent(
      */
     val metaParts: List<TvHeroFactToken>,
     val synopsis: String?,
-    /** A quieter detail line: cast / air-date when carried by the payload. */
+    /** A quieter detail line: the cast when carried by the payload (the air date is [airDate]). */
     val detailLine: String?,
     /**
      * Playback format, `4K · Dolby Vision · EAC3 5.1`, from the section
@@ -64,6 +72,16 @@ data class TvMarqueeContent(
     val hidesStills: Boolean = false,
     /** Whether [backdropUrl], from the section item or enrichment, is an episode still; null when unknown. */
     val backdropIsEpisodeStill: Boolean? = null,
+    /** The server's air date the detail line opens with as "Aired Mar 12, 2026"; null when unknown. */
+    val airDate: String? = null,
+    /**
+     * Width over height of the poster standing in for a missing backdrop:
+     * [TvSquareCoverAspect] for audiobooks, [TvPosterCoverAspect] for posters.
+     * The hero frames that cover whole instead of cropping it across the
+     * backdrop area. Null for a real backdrop, or an episode, whose poster can
+     * be a landscape still.
+     */
+    val coverAspect: Float? = null,
 ) {
     /** Backdrop art for the root hero. Like tvOS, the section artwork is shown
      *  immediately; an episode can later upgrade to its higher-resolution series
@@ -110,26 +128,36 @@ data class TvMarqueeContent(
     /**
      * Fold a landed [TvMarqueeEnrichment] into this content (tvOS
      * `TVFocusMarqueeModel.backdropURL` + `detailLine`). The aired/cast line
-     * applies to every item; the backdrop upgrade applies to episodes only —
-     * non-episodes keep their own section backdrop. The crossfade [id] is
+     * applies to every item; detail can replace an episode still or a framed
+     * poster with a real backdrop. An existing section backdrop wins. The crossfade [id] is
      * preserved, so the swap reads as an in-place refresh, not a new block.
      */
     fun withEnrichment(enrichment: TvMarqueeEnrichment): TvMarqueeContent {
         // A card that carries its series backdrop already shows the art the
         // detail would bring, so the hero never swaps a second time.
-        val upgradeBackdrop = isEpisode && source.seriesHeroBackdrop() == null &&
+        val upgradeBackdrop = (coverAspect != null || (isEpisode && source.seriesHeroBackdrop() == null)) &&
             !enrichment.backdropUrl.isNullOrBlank() &&
             (!hidesStills || enrichment.backdropIsEpisodeStill == false)
-        return copy(
-            detailLine = enrichment.detailLine ?: detailLine,
-            backdropUrl = if (upgradeBackdrop) enrichment.backdropUrl else backdropUrl,
-            backdropThumbhash = if (upgradeBackdrop) {
-                enrichment.backdropThumbhash ?: backdropThumbhash
-            } else {
-                backdropThumbhash
-            },
-            backdropIsEpisodeStill = if (upgradeBackdrop) enrichment.backdropIsEpisodeStill else backdropIsEpisodeStill,
+        val enrichedLine = enrichment.detailLine != null || enrichment.airDate != null
+        val withLine = copy(
+            detailLine = if (enrichedLine) enrichment.detailLine else detailLine,
+            airDate = if (enrichedLine) enrichment.airDate else airDate,
         )
+        return when {
+            upgradeBackdrop -> withLine.copy(
+                coverAspect = null,
+                backdropUrl = enrichment.backdropUrl,
+                backdropThumbhash = enrichment.backdropThumbhash ?: backdropThumbhash,
+                backdropIsEpisodeStill = enrichment.backdropIsEpisodeStill,
+            )
+            // A framed cover uses the detail's poster, which the server sizes
+            // for the detail page and so comes back sharper than the card's.
+            // Its ThumbHash is already the same item's poster's.
+            coverAspect != null && !enrichment.posterUrl.isNullOrBlank() -> withLine.copy(
+                backdropUrl = enrichment.posterUrl,
+            )
+            else -> withLine
+        }
     }
 
     companion object {
@@ -150,11 +178,11 @@ data class TvMarqueeContent(
 
             val meta = mutableListOf<TvHeroFactToken>()
             if (isEpisode) {
-                episodeToken(item.seasonNumber, item.episodeNumber)?.let { meta += TvHeroFactToken.TextToken(it) }
+                episodeToken(item.seasonNumber, item.episodeNumber, item.episodeLabels, item.airDate)?.let { meta += it }
                 if (item.title.isNotBlank()) meta += TvHeroFactToken.TextToken(item.title, truncates = true)
             } else {
-                if (item.year > 0) meta += TvHeroFactToken.TextToken(item.year.toString())
-                lengthText(item.runtime, item.durationSeconds)?.let { meta += TvHeroFactToken.TextToken(it) }
+                if (item.year > 0) meta += TvHeroFactToken.NumberToken(LocaleInteger(item.year))
+                lengthText(item.runtime, item.durationSeconds)?.let { meta += it }
                 ExternalRatings.primary(item.ratingImdb, item.ratingTmdb)?.let { meta += TvHeroFactToken.ExternalRating(it) }
                 item.genres.firstOrNull { it.isNotBlank() }?.let { meta += TvHeroFactToken.TextToken(it) }
             }
@@ -207,13 +235,15 @@ data class TvMarqueeContent(
                 } else {
                     item.posterIsEpisodeStill
                 },
+                coverAspect = item.heroCoverAspect(),
             )
         }
 
-        private fun episodeToken(season: Int?, episode: Int?): String? = when {
-            season != null && episode != null -> tvEpisodeTag(season, episode)
-            season != null -> "Season $season"
-            episode != null -> "Episode $episode"
+        private fun episodeToken(season: Int?, episode: Int?, episodeLabels: String?, airDate: String?): TvHeroFactToken? = when {
+            season != null && episode != null -> tvEpisodeTagToken(season, episode, episodeLabels, airDate)
+            season == 0 -> TvHeroFactToken.ResToken(CommonR.string.detail_specials)
+            season != null -> TvHeroFactToken.ResToken(CommonR.string.home_seasonOnly, listOf(LocaleInteger(season)))
+            episode != null -> TvHeroFactToken.ResToken(CommonR.string.home_episodeOnly, listOf(LocaleInteger(episode)))
             else -> null
         }
 
@@ -254,24 +284,40 @@ data class TvMarqueeContent(
 
         /** Episode/movie length: the metadata runtime when present, else
          *  derived from the file duration the payload already carries. */
-        private fun lengthText(runtimeMinutes: Int?, durationSeconds: Double?): String? {
+        private fun lengthText(runtimeMinutes: Int?, durationSeconds: Double?): TvHeroFactToken? {
             runtimeText(runtimeMinutes)?.let { return it }
             val duration = durationSeconds?.takeIf { it.isFinite() && it > 0.0 }
                 ?: return null
             return runtimeText((duration / 60.0).roundToInt())
         }
 
-        private fun runtimeText(minutes: Int?): String? {
+        private fun runtimeText(minutes: Int?): TvHeroFactToken? {
             if (minutes == null || minutes <= 0) return null
             return if (minutes >= 60) {
                 val hours = minutes / 60
                 val rest = minutes % 60
-                if (rest == 0) "${hours}h" else "${hours}h ${rest}m"
+                if (rest == 0) {
+                    TvHeroFactToken.ResToken(CommonR.string.catalog_runtimeHours, listOf(LocaleInteger(hours)))
+                } else {
+                    TvHeroFactToken.ResToken(CommonR.string.catalog_runtimeHoursMinutes, listOf(LocaleInteger(hours), LocaleInteger(rest)))
+                }
             } else {
-                "$minutes min"
+                TvHeroFactToken.ResToken(CommonR.string.catalog_runtimeMinutes, listOf(LocaleInteger(minutes)))
             }
         }
     }
+}
+
+/**
+ * The marquee's quieter line: "Aired [airDate]" and [detailLine] (the cast)
+ * joined by " · "; null when both are absent. [airDate] is the server's
+ * date, formatted here so it follows a language change.
+ */
+@Composable
+internal fun tvMarqueeDetailLine(airDate: String?, detailLine: String?): String? {
+    val locale = currentFormatLocale()
+    val aired = TvMarqueeEnrichment.airDateText(airDate, locale)?.let { stringResource(CommonR.string.shell_marquee_aired, it) }
+    return listOfNotNull(aired, detailLine?.takeIf { it.isNotEmpty() }).joinToString(" · ").ifEmpty { null }
 }
 
 /**
@@ -282,10 +328,12 @@ data class TvMarqueeContent(
  * res than the episode still the section payload carries), so the hero upgrades
  * to it once enrichment lands.
  *
- * @property detailLine `Aired Mar 12, 2026 · Pedro Pascal, Bella Ramsey, Anna Torv`
- *  — the abbreviated air date (omitted if unparseable/absent) and up to 3 cast
- *  names sorted by [org.siloserver.silo.model.catalog.CastMember.order], joined
- *  by " · ". `null` when both are empty.
+ * @property detailLine `Pedro Pascal, Bella Ramsey, Anna Torv` — up to 3 cast
+ *  names sorted by [org.siloserver.silo.model.catalog.CastMember.order].
+ *  `null` when there are none.
+ * @property airDate the server's air date (`2026-03-12`), shown as
+ *  "Aired Mar 12, 2026" before the cast ([tvMarqueeDetailLine]); `null` if
+ *  unparseable/absent.
  */
 data class TvMarqueeEnrichment(
     val detailLine: String?,
@@ -293,31 +341,39 @@ data class TvMarqueeEnrichment(
     val backdropThumbhash: String?,
     /** The detail's provenance for [backdropUrl]; null when unknown. */
     val backdropIsEpisodeStill: Boolean? = null,
+    val airDate: String? = null,
+    /** The detail's poster, which a framed hero cover prefers. */
+    val posterUrl: String? = null,
 ) {
     companion object {
         fun from(detail: ItemDetail): TvMarqueeEnrichment {
-            val parts = mutableListOf<String>()
-            airDateText(detail.airDate)?.let { parts.add("Aired $it") }
             val cast = detail.cast
                 .sortedBy { it.order }
                 .take(3)
                 .map { it.name }
                 .filter { it.isNotBlank() }
-            if (cast.isNotEmpty()) parts.add(cast.joinToString(", "))
             return TvMarqueeEnrichment(
-                detailLine = if (parts.isEmpty()) null else parts.joinToString(" · "),
+                detailLine = if (cast.isEmpty()) null else cast.joinToString(", "),
                 backdropUrl = detail.backdropUrl?.takeIf { it.isNotBlank() },
                 backdropThumbhash = detail.backdropThumbhash,
                 backdropIsEpisodeStill = detail.backdropIsEpisodeStill,
+                posterUrl = detail.posterUrl?.takeIf { it.isNotBlank() },
+                // A date-labeled game's date already leads the meta row; a
+                // series card's row has no date, so it keeps "Aired …".
+                airDate = detail.airDate?.takeIf {
+                    airDateText(it) != null &&
+                        (!detail.type.equals("episode", ignoreCase = true) || EpisodeLabel.airDate(detail.episodeLabels, it) == null)
+                },
             )
         }
 
         /**
-         * Abbreviated "MMM d, yyyy" from the server's `yyyy-MM-dd` (or full ISO
-         * timestamp). Mirrors tvOS `.abbreviated` date formatting; returns `null`
-         * if the string is absent or unparseable, so the "Aired" part is omitted.
+         * Abbreviated date ("Jul 8, 2026" in US English) from the server's
+         * `yyyy-MM-dd` (or full ISO timestamp). Mirrors tvOS `.abbreviated` date
+         * formatting; returns `null` if the string is absent or unparseable, so
+         * the "Aired" part is omitted.
          */
-        private fun airDateText(raw: String?): String? {
+        internal fun airDateText(raw: String?, locale: Locale = LocaleFormat.locale()): String? {
             val value = raw?.takeIf { it.isNotBlank() } ?: return null
             // The payload is usually `yyyy-MM-dd`; full ISO timestamps carry the
             // date as their first 10 chars, so truncate to the date component.
@@ -326,7 +382,8 @@ data class TvMarqueeEnrichment(
                 SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
                     .parse(datePart)
             }.getOrNull() ?: return null
-            return SimpleDateFormat("MMM d, yyyy", Locale.US).format(parsed)
+            val date = parsed.toInstant().atZone(ZoneId.systemDefault()).toLocalDate()
+            return date.format(LocaleFormat.dateFormatter("yMMMd", "MMM d, yyyy", locale))
         }
     }
 }
@@ -348,9 +405,29 @@ class TvFocusMarqueeState internal constructor() {
     var enrichment: TvMarqueeEnrichment? by mutableStateOf(null)
         private set
 
-    /** Base content with only its effective artwork upgraded for the backdrop. */
+    // A previous visit cannot guarantee the decode is still in Coil's cache.
+    private var loadedCoverUrl by mutableStateOf<String?>(null)
+
+    /** Keep the row cover visible until the preferred detail image is ready. */
     val backdropContent: TvMarqueeContent?
-        get() = content?.let { base -> enrichment?.let(base::withEnrichment) ?: base }
+        get() = content?.let { base ->
+            val detail = enrichment ?: return@let base
+            val ready = if (pendingCover == null) detail else detail.copy(backdropUrl = null, posterUrl = null)
+            base.withEnrichment(ready)
+        }
+
+    internal val pendingCover: TvPendingCover?
+        get() {
+            val aspect = content?.coverAspect ?: return null
+            val detail = enrichment ?: return null
+            val url = detail.backdropUrl ?: detail.posterUrl ?: return null
+            if (url == loadedCoverUrl) return null
+            return TvPendingCover(url, aspect.takeIf { detail.backdropUrl == null })
+        }
+
+    internal fun markCoverLoaded(url: String) {
+        if (pendingCover?.url == url) loadedCoverUrl = url
+    }
 
     internal var candidate: TvMarqueeContent? by mutableStateOf(null)
 
@@ -381,7 +458,8 @@ class TvFocusMarqueeState internal constructor() {
     internal fun refreshSources(rows: List<ResolvedSection>) {
         fun TvMarqueeContent.refreshed(): TvMarqueeContent {
             val row = rows.firstOrNull { "${it.id}#$contentId" == id } ?: return this
-            val item = row.items.firstOrNull { it.contentId == contentId } ?: return this
+            // A collection card previews its stand-in item (tvMarqueeItems).
+            val item = row.tvMarqueeItems().firstOrNull { it.contentId == contentId } ?: return this
             if (item == source) return this
             return TvMarqueeContent.from(item, row.title, row.id, spoilerPrefs)
         }
@@ -418,6 +496,7 @@ class TvFocusMarqueeState internal constructor() {
     internal fun commit(value: TvMarqueeContent?) {
         // Apply cached enrichment in the same snapshot as the base-content swap,
         // so revisiting an item presents one complete frame without a refetch.
+        if (value?.id != content?.id) loadedCoverUrl = null
         enrichment = value?.contentId?.let(enrichmentCache::get)
         content = value?.withCurrentSpoilers()
     }
@@ -446,6 +525,27 @@ class TvFocusMarqueeState internal constructor() {
         if (content?.contentId == contentId) enrichment = value
     }
 }
+
+/**
+ * The shape the root hero frames this item's poster at when it has no
+ * backdrop: square for audiobooks, 2:3 for other posters. Null when it has a
+ * backdrop, and for an episode, whose poster can be a landscape still.
+ */
+internal fun SectionItem.heroCoverAspect(): Float? = when {
+    type.equals("episode", ignoreCase = true) || posterIsEpisodeStill == true -> null
+    !backdropUrl.isNullOrBlank() || posterUrl.isNullOrBlank() -> null
+    // The shape the item's card draws the same artwork at.
+    else -> tvArtworkAspectRatioForMediaType(type) ?: TvPosterCoverAspect
+}
+
+/** Detail image replacing a framed cover. A null aspect requests a landscape backdrop. */
+internal data class TvPendingCover(val url: String, val aspect: Float?)
+
+/** [TvMarqueeContent.coverAspect] for a square audiobook cover. */
+const val TvSquareCoverAspect = 1f
+
+/** [TvMarqueeContent.coverAspect] for a 2:3 poster. */
+const val TvPosterCoverAspect = 2f / 3f
 
 /** Tuned Skyline timing: 0.5 s with the tvOS `.easeInOut` curve. */
 const val TvMarqueeCrossfadeMs = 500

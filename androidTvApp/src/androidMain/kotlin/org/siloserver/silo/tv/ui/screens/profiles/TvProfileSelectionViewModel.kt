@@ -8,6 +8,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.siloserver.silo.common.R as CommonR
+import org.siloserver.silo.common.i18n.UiText
+import org.siloserver.silo.common.i18n.errorText
 import org.siloserver.silo.common.ui.marquee.SignInHandoff
 import org.siloserver.silo.model.auth.isPasswordChangeRequired
 import org.siloserver.silo.model.profile.Profile
@@ -29,7 +32,7 @@ data class TvProfileSelectionUiState(
     val profiles: List<Profile> = emptyList(),
     val canManageProfiles: Boolean = false,
     val isLoading: Boolean = true,
-    val error: String? = null,
+    val error: UiText? = null,
     val selectedProfileId: String? = null,
     // Manage mode: tapping a profile opens edit, plus a delete affordance shows.
     val isManageMode: Boolean = false,
@@ -38,7 +41,7 @@ data class TvProfileSelectionUiState(
     /** The open PIN prompt is the primary profile's, unlocking manage mode rather than selecting it. */
     val pinForManagement: Boolean = false,
     val isVerifyingPin: Boolean = false,
-    val pinError: String? = null,
+    val pinError: UiText? = null,
     // Profile pending delete confirmation (manage mode).
     val deleteCandidate: Profile? = null,
     val isDeleting: Boolean = false,
@@ -56,6 +59,9 @@ data class TvProfileSelectionUiState(
     /** Where the screen goes next; consumed by [TvProfileSelectionViewModel.onNavigationConsumed]. */
     val navigation: TvPickerNavigation? = null,
 )
+
+private fun List<Profile>.deletable(id: String?) =
+    singleOrNull { it.id == id }?.takeUnless { it.isPrimary }
 
 /** Screens the picker hands off to. */
 sealed interface TvPickerNavigation {
@@ -88,8 +94,8 @@ internal fun CachedProfile.asProfile(): Profile = Profile(
  * has no form for it: the password is changed on a phone or the web, which
  * ends this TV's session, so Retry then leads to sign-in.
  */
-internal const val TV_PASSWORD_CHANGE_REQUIRED_MESSAGE =
-    "Your password needs to be reset. Use the Silo mobile app or website to set a new one, then come back."
+internal val TV_PASSWORD_CHANGE_REQUIRED_MESSAGE: UiText =
+    UiText.Res(CommonR.string.profiles_error_passwordReset)
 
 /**
  * TV profile picker. PIN-protected profiles now work: selecting one opens a
@@ -245,12 +251,18 @@ class TvProfileSelectionViewModel(
             val skipSingle = skipsSingleProfile ?: consumeSkipsSingleProfile().also { skipsSingleProfile = it }
             val user = (authRepository?.getCurrentUser() as? ApiResult.Success)?.data
             val listed = profileRepository.listProfiles()
-            // Two separate reasons to drop this response: a newer load
-            // superseded it, or the identity it was fetched under is gone.
-            if (load != loadAttempt) return@launch
-            if (!profileRepository.identityScopeUnchanged(scope)) {
-                // The displayed grid is gone, so its scope must go with it.
+
+            // Both fetching and recording can suspend across an account switch.
+            suspend fun staleLoad(): Boolean {
+                if (load != loadAttempt) return true
+                val sameScope = profileRepository.identityScopeUnchanged(scope)
+                if (load != loadAttempt) return true
+                val accountChanged = serverRegistry?.activeAccountId?.value != loadAccountId
+                if (!accountChanged && sameScope) return false
+
                 gridScope = null
+                pinAttempt++
+                addAfterUnlock = false
                 profileRepository.householdManagement.end()
                 _uiState.update {
                     it.copy(
@@ -259,13 +271,20 @@ class TvProfileSelectionViewModel(
                         canManageProfiles = false,
                         isManageMode = false,
                         deleteCandidate = null,
+                        pinProfile = null,
+                        pinForManagement = false,
+                        pinError = null,
+                        isVerifyingPin = false,
                     )
                 }
-                // A pick committed while this load was in flight also moves
-                // the identity; its offer is still current.
                 dropStaleRememberOffer()
-                return@launch
+                // A profile selection also moves the scope. Only a different
+                // account needs a new grid (or NoAccountOpen on sign-out).
+                if (accountChanged && load == loadAttempt) loadProfiles()
+                return true
             }
+
+            if (staleLoad()) return@launch
             when (val result = listed) {
                 is ApiResult.Success -> {
                     // The account's offline copy (and Change Account's profile count).
@@ -276,37 +295,7 @@ class TvProfileSelectionViewModel(
                     } catch (_: Exception) {
                         // The cached tiles stay as they were.
                     }
-                    // Recording suspended: a newer load or another account
-                    // may have taken over meanwhile, so this grid is stale.
-                    if (load != loadAttempt) return@launch
-                    val accountChanged = serverRegistry?.activeAccountId?.value != loadAccountId
-                    if (accountChanged || !profileRepository.identityScopeUnchanged(scope)) {
-                        // Drop the old grid, as the pre-record check does.
-                        // Nothing else reloads this picker on an account
-                        // change, so load the open account then (or reach
-                        // NoAccountOpen if it was removed). A PIN prompt or
-                        // check still in flight belongs to that grid too.
-                        gridScope = null
-                        pinAttempt++
-                        addAfterUnlock = false
-                        profileRepository.householdManagement.end()
-                        _uiState.update {
-                            it.copy(
-                                isLoading = false,
-                                profiles = emptyList(),
-                                canManageProfiles = false,
-                                isManageMode = false,
-                                deleteCandidate = null,
-                                pinProfile = null,
-                                pinForManagement = false,
-                                pinError = null,
-                                isVerifyingPin = false,
-                            )
-                        }
-                        dropStaleRememberOffer()
-                        if (accountChanged) loadProfiles()
-                        return@launch
-                    }
+                    if (staleLoad()) return@launch
                     // The scope moves with the grid, and ONLY with it. See the
                     // phone ViewModel: assigning it before the result meant a
                     // failed reload under a NEW identity left the OLD grid
@@ -329,7 +318,7 @@ class TvProfileSelectionViewModel(
                             profiles = result.data,
                             canManageProfiles = canManage,
                             isManageMode = if (canManage) it.isManageMode else false,
-                            deleteCandidate = if (canManage) it.deleteCandidate else null,
+                            deleteCandidate = if (canManage) result.data.deletable(it.deleteCandidate?.id) else null,
                         )
                     }
                     if (only != null) onProfileSelected(only)
@@ -339,9 +328,9 @@ class TvProfileSelectionViewModel(
                     // replaced, so the cached grid is not offered either.
                     _uiState.update { it.copy(isLoading = false, error = TV_PASSWORD_CHANGE_REQUIRED_MESSAGE) }
                 } else {
-                    showCachedProfiles(scope, result.message.ifBlank { "Failed to load profiles" })
+                    showCachedProfiles(scope, result.errorText(CommonR.string.profiles_error_loadFailed))
                 }
-                is ApiResult.NetworkError -> showCachedProfiles(scope, "Network error. Please try again.")
+                is ApiResult.NetworkError -> showCachedProfiles(scope, UiText.Res(CommonR.string.profiles_error_network))
             }
         }
     }
@@ -350,7 +339,7 @@ class TvProfileSelectionViewModel(
      * The server couldn't be reached: the account's last list stands in, with
      * the error under it, so the picker still shows who is on this account.
      */
-    private fun showCachedProfiles(scope: AuthScopeSnapshot?, error: String) {
+    private fun showCachedProfiles(scope: AuthScopeSnapshot?, error: UiText) {
         val cached = serverRegistry?.activeAccount?.value?.cachedProfiles.orEmpty()
         if (_uiState.value.profiles.isEmpty() && cached.isNotEmpty()) {
             gridScope = scope
@@ -399,7 +388,7 @@ class TvProfileSelectionViewModel(
     private fun enterManageMode(thenAdd: Boolean) {
         val primary = _uiState.value.profiles.householdPrimary()
         if (primary == null) {
-            _uiState.update { it.copy(error = "Couldn't find the primary profile needed to manage profiles.") }
+            _uiState.update { it.copy(error = UiText.Res(CommonR.string.profiles_error_noPrimary)) }
             return
         }
         pinAttempt++
@@ -552,19 +541,19 @@ class TvProfileSelectionViewModel(
                         commitSelection(profile, token, scope)
                         _uiState.update { it.copy(pinProfile = null, isVerifyingPin = false) }
                     } else {
-                        _uiState.update { it.copy(isVerifyingPin = false, pinError = "Wrong PIN. Try again.") }
+                        _uiState.update { it.copy(isVerifyingPin = false, pinError = UiText.Res(CommonR.string.pin_wrong)) }
                     }
                 }
                 is ApiResult.Error -> _uiState.update {
                     it.copy(
                         isVerifyingPin = false,
-                        pinError = r.message.ifBlank { "Incorrect PIN" },
+                        pinError = r.errorText(CommonR.string.pin_error_incorrect),
                     )
                 }
                 is ApiResult.NetworkError -> _uiState.update {
                     it.copy(
                         isVerifyingPin = false,
-                        pinError = "Network error. Please try again.",
+                        pinError = UiText.Res(CommonR.string.pin_error_network),
                     )
                 }
             }
@@ -630,8 +619,8 @@ class TvProfileSelectionViewModel(
 
     /** Opens the delete confirmation for [profile] (manage mode). */
     fun requestDelete(profile: Profile) {
-        if (!_uiState.value.canManageProfiles) return
-        _uiState.update { it.copy(deleteCandidate = profile) }
+        if (!_uiState.value.canManageProfiles || profile.isPrimary) return
+        _uiState.update { it.copy(deleteCandidate = it.profiles.deletable(profile.id)) }
     }
 
     fun dismissDelete() {
@@ -640,7 +629,13 @@ class TvProfileSelectionViewModel(
 
     /** Confirms deletion of the pending candidate and reloads on success. */
     fun confirmDelete() {
-        val profile = _uiState.value.deleteCandidate ?: return
+        val state = _uiState.value
+        if (state.isDeleting || state.isLoading) return
+        val profile = state.profiles.deletable(state.deleteCandidate?.id)
+        if (!state.canManageProfiles || profile == null) {
+            dismissDelete()
+            return
+        }
         _uiState.update { it.copy(isDeleting = true) }
         viewModelScope.launch {
             when (val result = profileRepository.deleteProfile(profile.id)) {
@@ -659,14 +654,14 @@ class TvProfileSelectionViewModel(
                     it.copy(
                         isDeleting = false,
                         deleteCandidate = null,
-                        error = result.message.ifBlank { "Failed to delete profile" },
+                        error = result.errorText(CommonR.string.profiles_error_deleteFailed),
                     )
                 }
                 is ApiResult.NetworkError -> _uiState.update {
                     it.copy(
                         isDeleting = false,
                         deleteCandidate = null,
-                        error = "Network error. Please try again.",
+                        error = UiText.Res(CommonR.string.profiles_error_network),
                     )
                 }
             }
