@@ -25,6 +25,17 @@
 
     <issue
         id="InlinedApi"
+        message="Field requires API level 29 (current min is 25): `android.view.Display.HdrCapabilities#HDR_TYPE_HDR10_PLUS`"
+        errorLine1="            Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS in types"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/androidMain/kotlin/org/siloserver/silo/common/player/DisplayHdrProbe.kt"
+            line="203"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="InlinedApi"
         message="Field requires API level 28 (current min is 24): `android.media.AudioFormat#ENCODING_E_AC3_JOC`"
         errorLine1="            EncodingSupport(&quot;eac3_joc&quot;, AudioFormat.ENCODING_E_AC3_JOC, Build.VERSION_CODES.P, maxChannels = 6),"
         errorLine2="                                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
