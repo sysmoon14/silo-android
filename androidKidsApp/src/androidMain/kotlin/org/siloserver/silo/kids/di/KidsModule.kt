@@ -23,6 +23,7 @@ import org.siloserver.silo.kids.ui.show.ShowViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.koin.android.ext.koin.androidContext
+import org.siloserver.silo.kids.device.KidsCrashReports
 import org.siloserver.silo.kids.device.KidsUpdater
 import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
@@ -156,6 +157,8 @@ val kidsModule = module {
 
     single<AndroidServerSettingsCache> { AndroidServerSettingsCache(androidContext()) }
     single { SiloClientBuildIdentity(BuildConfig.BUILD_NUMBER, BuildConfig.RELEASE_CHANNEL) }
+    // Crash reports go only to the family's server; see KidsCrashReports.
+    single { KidsCrashReports(settings = get(), identity = get(), coordinator = get()) }
     single {
         KidsUpdater(
             context = androidContext(),
@@ -352,6 +355,7 @@ val kidsModule = module {
             authRepository = get(),
             downloadCount = get<KidsDownloads>().savedCount,
             updater = get(),
+            crashReports = get(),
         )
     }
     viewModel { DownloadsViewModel(catalog = get(), catalogRepository = get(), downloads = get()) }

@@ -367,6 +367,11 @@
     <string name="update_note_no_connection">Couldn\'t reach GitHub. Check the Wi-Fi and try again.</string>
     <string name="update_note_not_trusted">The download didn\'t match this app\'s signing key, so it wasn\'t installed.</string>
     <string name="update_note_install_failed">The tablet didn\'t finish the update. Try again, or install the file by hand.</string>
+    <string name="crash_reports_heading">Crash reports</string>
+    <string name="crash_reports_send">Send crash reports</string>
+    <string name="crash_reports_note">When Silo Kids crashes or stops, a report with its recent logs goes to %1$s and nowhere else. Turning this off deletes reports not yet sent.</string>
+    <string name="crash_reports_note_no_connection">Couldn\'t reach your Silo server. Check the Wi-Fi and try again.</string>
+    <string name="crash_reports_note_off_on_server">Your Silo server isn\'t taking crash reports. Check Client Diagnostics in its admin settings, then try again.</string>
     <string name="tablet_grownups_note">What they can watch is set by this profile on your Silo server.</string>
 
     <!-- Grown-ups: downloads -->

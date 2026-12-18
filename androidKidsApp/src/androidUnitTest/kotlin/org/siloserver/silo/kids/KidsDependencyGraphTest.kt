@@ -38,6 +38,8 @@ import org.siloserver.silo.kids.ui.home.HomeViewModel
 import org.siloserver.silo.kids.ui.info.InfoViewModel
 import org.siloserver.silo.kids.ui.player.PlayerViewModel
 import org.siloserver.silo.kids.ui.show.ShowViewModel
+import org.siloserver.silo.common.diagnostics.DiagnosticsCoordinator
+import org.siloserver.silo.kids.device.KidsCrashReports
 import org.siloserver.silo.network.apiv2.ApiV2Gate
 import org.siloserver.silo.kids.ui.navigation.KidsRoute
 import org.siloserver.silo.kids.ui.navigation.StartDestinationResolver
@@ -117,6 +119,9 @@ class KidsDependencyGraphTest {
         assertNotNull(koin.get<BandwidthProbeScheduler>())
         // KidsWorkerFactory's worker.
         assertNotNull(koin.get<SyncEngine>())
+        // Started at launch for crash reports, and what the Grown-ups switch uses.
+        assertNotNull(koin.get<DiagnosticsCoordinator>())
+        assertNotNull(koin.get<KidsCrashReports>())
     }
 
     @Test

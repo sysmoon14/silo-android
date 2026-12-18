@@ -99,8 +99,15 @@ the PIN:
   Sea.
 - **Playback**: playing the next episode by itself, the screen lock, the
   loudest volume, button sounds, spoken names, and which sections Home shows.
-- **This tablet**: pinning, downloads, "Only show downloads", the PIN, the
-  child profile, and sign-out.
+- **This tablet**: pinning, downloads, "Only show downloads", crash reports,
+  the PIN, the child profile, and sign-out.
+- **Crash reports**: off until a grown-up switches them on. Then a crash or
+  stop sends a report with recent app logs to the family's Silo server without
+  asking, and never to Silo's hosted collector. The grown-ups PIN stands in for
+  the adult profile Silo's shared diagnostics expect, because this app only
+  runs a child's profile (`device/KidsCrashReports.kt`). Turning them off
+  deletes reports not yet sent. Reports show on the server under Client
+  Diagnostics.
 - **Downloads**: save episodes, films, and stories to the tablet. A search box
   narrows the list of titles. "Download size" offers the original file or, when
   the server converts downloads for this account, its smaller presets, with

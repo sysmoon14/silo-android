@@ -22,6 +22,8 @@ import org.koin.core.module.Module
 import org.siloserver.silo.common.di.playerInfraModule
 import org.siloserver.silo.common.di.playerModule
 import org.siloserver.silo.common.di.watchPartyModule
+import org.siloserver.silo.common.diagnostics.DiagnosticsCoordinator
+import org.siloserver.silo.common.diagnostics.DiagnosticsStartup
 import org.siloserver.silo.common.diagnostics.diagnosticsModule
 import org.siloserver.silo.common.images.buildSiloImageLoader
 import org.siloserver.silo.common.ui.marquee.marqueeModule
@@ -43,16 +45,20 @@ fun kidsKoinModules(): List<Module> =
  * background helpers the phone and TV apps start. Each helper is guarded:
  * none of them may stop the app from opening.
  *
- * Silo's diagnostics module is loaded because shared code looks its parts
- * up, but its crash capture and report uploads are not started here.
+ * Crash capture and the diagnostics coordinator start as they do on the
+ * phone. Nothing is recorded or sent until a grown-up switches crash reports
+ * on (see KidsCrashReports), and then reports go only to the family's server.
  */
 class KidsApplication : Application(), Configuration.Provider, SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
+        // Before Koin, so a crash while the app starts is caught too.
+        DiagnosticsStartup.installCrashCapture(this)
         val koin = startKoin {
             androidContext(this@KidsApplication)
             modules(kidsKoinModules())
         }.koin
+        DiagnosticsStartup.startCoordinator { koin.get<DiagnosticsCoordinator>() }
 
         // Account-scoped local data: purge what belongs to signed-out accounts.
         guarded("account local data") {

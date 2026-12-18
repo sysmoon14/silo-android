@@ -2,6 +2,7 @@ package org.siloserver.silo.kids.ui.grownups
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -19,6 +20,9 @@ import org.siloserver.silo.kids.data.RowLayout
 import org.siloserver.silo.kids.data.WatchLedger
 import org.siloserver.silo.kids.limits.BudgetMonitor
 import org.siloserver.silo.kids.limits.BudgetStatus
+import org.siloserver.silo.kids.device.CrashReportsProblem
+import org.siloserver.silo.kids.device.CrashReportsState
+import org.siloserver.silo.kids.device.KidsCrashReports
 import org.siloserver.silo.kids.device.KidsUpdater
 import org.siloserver.silo.kids.device.UpdateState
 import org.siloserver.silo.network.ServerRegistry
@@ -41,6 +45,10 @@ data class GrownUpsUiState(
     /** This copy of Silo Kids, as "0.6.0". */
     val appVersion: String = "",
     val update: UpdateState = UpdateState.Idle,
+    /** Crash reports to the family's server: whether they're on, and what's in the way. */
+    val crashReports: CrashReportsState = CrashReportsState(),
+    /** The crash reports switch is being changed. */
+    val crashReportsBusy: Boolean = false,
 )
 
 private data class Account(
@@ -48,6 +56,8 @@ private data class Account(
     val serverName: String = "",
     val signingOut: Boolean = false,
     val signedOut: Boolean = false,
+    val crashReports: CrashReportsState = CrashReportsState(),
+    val crashReportsBusy: Boolean = false,
 )
 
 /** Everything behind the padlock: today's time, and the tablet's settings. */
@@ -61,6 +71,7 @@ class GrownUpsViewModel(
     private val authRepository: AuthRepository,
     downloadCount: StateFlow<Int>,
     private val updater: KidsUpdater,
+    private val crashReports: KidsCrashReports,
 ) : ViewModel() {
     private val account = MutableStateFlow(Account())
     private val accountAndUpdate = combine(account, updater.state) { account, update -> account to update }
@@ -86,6 +97,8 @@ class GrownUpsViewModel(
             signedOut = account.signedOut,
             appVersion = BuildConfig.VERSION_NAME,
             update = update,
+            crashReports = account.crashReports,
+            crashReportsBusy = account.crashReportsBusy,
         )
     }.stateIn(
         viewModelScope,
@@ -108,6 +121,10 @@ class GrownUpsViewModel(
         viewModelScope.launch {
             val name = runCatching { profileRepository.getActiveProfile()?.name }.getOrNull().orEmpty()
             account.update { it.copy(childName = name) }
+        }
+        viewModelScope.launch {
+            val state = readCrashReports()
+            account.update { it.copy(crashReports = state) }
         }
     }
 
@@ -139,6 +156,36 @@ class GrownUpsViewModel(
     fun onReturned() = updater.onReturned()
 
     fun setPin(pin: String) = settingsStore.setPin(pin)
+
+    /** Turns crash reports to the family's server on or off. */
+    fun setCrashReports(on: Boolean) {
+        if (account.value.crashReportsBusy) return
+        account.update { it.copy(crashReportsBusy = true) }
+        viewModelScope.launch {
+            val problem = try {
+                crashReports.set(on)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                CrashReportsProblem.NoConnection
+            }
+            val state = readCrashReports()
+            account.update {
+                it.copy(
+                    crashReportsBusy = false,
+                    crashReports = if (problem != null) state.copy(problem = problem) else state,
+                )
+            }
+        }
+    }
+
+    private suspend fun readCrashReports(): CrashReportsState = try {
+        crashReports.read()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Throwable) {
+        CrashReportsState(problem = CrashReportsProblem.NoConnection)
+    }
 
     /** Signs the tablet out of the server. The grown-ups PIN and settings stay. */
     fun signOut() {

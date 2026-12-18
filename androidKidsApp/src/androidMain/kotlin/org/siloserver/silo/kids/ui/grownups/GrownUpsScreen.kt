@@ -57,6 +57,7 @@ import org.siloserver.silo.kids.R
 import org.siloserver.silo.kids.data.FilmRule
 import org.siloserver.silo.kids.data.KidsPage
 import org.siloserver.silo.kids.data.KidsSettings
+import org.siloserver.silo.kids.device.CrashReportsProblem
 import org.siloserver.silo.kids.device.UpdateProblem
 import org.siloserver.silo.kids.device.UpdateState
 import org.siloserver.silo.kids.limits.StopReason
@@ -100,6 +101,7 @@ class GrownUpsActions(
     val onCheckUpdate: () -> Unit = {},
     val onInstallUpdate: () -> Unit = {},
     val onAllowInstalls: () -> Unit = {},
+    val onCrashReports: (Boolean) -> Unit = {},
 )
 
 @Composable
@@ -166,6 +168,7 @@ fun GrownUpsScreen(
                 viewModel.installUpdate()
             },
             onAllowInstalls = { controls.openOutside(viewModel.updatePermission()) },
+            onCrashReports = viewModel::setCrashReports,
         ),
     )
 }
@@ -556,6 +559,7 @@ private fun TabletPage(state: GrownUpsUiState, tablet: TabletState, actions: Gro
             { ToggleRow(stringResource(R.string.tablet_only_downloads), settings.onlyShowDownloads, { v -> actions.onChange { it.copy(onlyShowDownloads = v) } }) },
         ),
     )
+    CrashReportsGroup(state, actions)
     SettingsGroup(
         heading = stringResource(R.string.tablet_grownups),
         note = stringResource(R.string.tablet_grownups_note),
@@ -568,6 +572,30 @@ private fun TabletPage(state: GrownUpsUiState, tablet: TabletState, actions: Gro
                     stringResource(R.string.tablet_sign_out),
                     { open { close -> SignOutSheet(onSignOut = { close(); actions.onSignOut() }, onDismiss = close) } },
                     danger = true,
+                )
+            },
+        ),
+    )
+}
+
+/** Crash reports, sent only to the family's own Silo server. */
+@Composable
+private fun CrashReportsGroup(state: GrownUpsUiState, actions: GrownUpsActions) {
+    val note = when (state.crashReports.problem) {
+        CrashReportsProblem.NoConnection -> stringResource(R.string.crash_reports_note_no_connection)
+        CrashReportsProblem.OffOnServer -> stringResource(R.string.crash_reports_note_off_on_server)
+        null -> stringResource(R.string.crash_reports_note, state.serverName)
+    }
+    SettingsGroup(
+        heading = stringResource(R.string.crash_reports_heading),
+        note = note,
+        rows = listOf(
+            {
+                ToggleRow(
+                    stringResource(R.string.crash_reports_send),
+                    state.crashReports.on,
+                    actions.onCrashReports,
+                    enabled = !state.crashReportsBusy,
                 )
             },
         ),
