@@ -46,10 +46,8 @@ val kidsVersionCode = providers
 
 kotlin {
     androidTarget {
-        compilations.all {
-            kotlinOptions {
-                jvmTarget = "21"
-            }
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
         }
     }
 
@@ -179,13 +177,19 @@ android {
             // BouncyCastle (via android-shared's LAN pairing) and jspecify each
             // ship this OSGi stub; drop the duplicates so the APK packages.
             excludes += "/META-INF/versions/*/OSGI-INF/MANIFEST.MF"
+            // Bouncy Castle's three modules each ship a license file; keep them all, as the phone and TV apps do.
+            merges += "/META-INF/LICENSE.md"
         }
     }
     lint {
         checkDependencies = true
         baseline = file("lint-baseline.xml")
+        lintConfig = rootProject.file("lint.xml")
         abortOnError = true
         fatal += setOf("NewApi", "InlinedApi")
+        // As in the phone and TV apps: shared translations arrive per language
+        // and fall back to English at runtime.
+        disable += "MissingTranslation"
         checkReleaseBuilds = true
     }
 }
