@@ -566,11 +566,16 @@ internal fun preferSpokenLanguage(
         ?.let { wanted.indexOf(it) }
         ?.takeIf { it >= 0 }
         ?: Int.MAX_VALUE
-    val best = TrackSelectionPresets.selectBestCompatibleAudioTrackOrdinal(
-        tracks = tracks,
-        preferredAudioLanguage = preferredAudioLanguage,
-        capabilities = capabilities,
-    )
+    // Ask for each wanted language in turn. The shared selector falls back to
+    // the default-flagged track when a language has no match (silo-android
+    // #1217), so keep its answer only when it is in the language asked for.
+    val best = wanted.withIndex().firstNotNullOfOrNull { (tier, language) ->
+        TrackSelectionPresets.selectBestCompatibleAudioTrackOrdinal(
+            tracks = tracks,
+            preferredAudioLanguage = language,
+            capabilities = capabilities,
+        )?.takeIf { rank(it) == tier }
+    }
     return if (best != null && rank(best) < rank(chosen)) best else chosen
 }
 
