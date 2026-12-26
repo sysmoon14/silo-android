@@ -1,7 +1,9 @@
 package org.siloserver.silo.kids.work
 
 import io.ktor.client.HttpClient
+import org.siloserver.silo.common.downloads.DownloadHttp
 import org.siloserver.silo.common.downloads.DownloadMetadataStore
+import org.siloserver.silo.common.downloads.mayNameDownloads
 import org.siloserver.silo.common.downloads.DownloadStatusWorker
 import org.siloserver.silo.common.downloads.DownloadStorage
 import org.siloserver.silo.common.downloads.DownloadWorker
@@ -62,7 +64,8 @@ class KidsWorkerFactory : WorkerFactory() {
                 repository = koin.get<DownloadsRepository>(),
                 storage = koin.get<DownloadStorage>(),
                 metadataStore = koin.get<DownloadMetadataStore>(),
-                httpClient = koin.get<HttpClient>(),
+                // Downloads get their own connections, as on the phone.
+                httpClient = koin.get<HttpClient>(DownloadHttp),
                 authorities = koin.get(),
                 devices = koin.get(),
                 transitions = koin.get(),
@@ -71,6 +74,8 @@ class KidsWorkerFactory : WorkerFactory() {
                     koin.get<ServerRegistry>().activeServerId.value to koin.get<ProfileRepository>().getActiveProfileId()
                 },
                 activeAccount = { koin.get<ServerRegistry>().activeAccountId.value },
+                settings = koin.get(),
+                mayName = koin.get<ServerRegistry>()::mayNameDownloads,
             )
             DownloadStatusWorker::class.java.name -> DownloadStatusWorker(
                 appContext = appContext,

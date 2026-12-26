@@ -103,6 +103,8 @@ fun StoryScreen(viewModel: AudiobookPlayerViewModel, onBack: () -> Unit) {
         if (url == prepared) return@LaunchedEffect
         val item = MediaItem.Builder()
             .setUri(url)
+            // The shared player seeks the engine only while it holds this book.
+            .setMediaId(viewModel.mediaId)
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
@@ -147,18 +149,16 @@ fun StoryScreen(viewModel: AudiobookPlayerViewModel, onBack: () -> Unit) {
     LaunchedEffect(controller) {
         while (true) {
             controller?.let {
-                viewModel.onPositionChanged(it.currentPosition / 1000.0, it.currentMediaItem?.localConfiguration?.uri?.toString())
+                viewModel.onPositionChanged(
+                    it.currentPosition / 1000.0,
+                    it.currentMediaItem?.localConfiguration?.uri?.toString(),
+                    isLoaded = it.playbackState == Player.STATE_READY || it.playbackState == Player.STATE_ENDED,
+                )
             }
             delay(250)
         }
     }
     LaunchedEffect(controller, state.isPaused) { controller?.playWhenReady = !state.isPaused }
-    val pendingSeek by viewModel.pendingSeekToSeconds.collectAsState()
-    LaunchedEffect(controller, pendingSeek) {
-        val seconds = pendingSeek ?: return@LaunchedEffect
-        controller?.seekTo((seconds * 1000).toLong())
-        viewModel.consumePendingSeek()
-    }
 
     StoryContent(
         title = state.title,

@@ -6,6 +6,7 @@ import android.graphics.Paint;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
+import android.view.Gravity;
 import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
@@ -36,6 +37,7 @@ import java.lang.ref.WeakReference;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
@@ -77,12 +79,15 @@ public final class LibassBridge {
     private ExoPlayer initializedPlayer;
     private Player.Listener activeMediaLifecycleListener;
     private AssHandler activeAssListener;
+    /** The initialized player's selected ASS/SSA track, which may not have loaded yet, or null. */
+    private Format selectedAssFormat;
     /** Colour scale for the overlay, 0.1..1; kept so a later overlay starts dimmed. */
     private float brightness = 1f;
     /** The colour filter for {@link #brightness}; null at full brightness. */
     private Paint brightnessPaint;
     private WeakReference<View> dimmedChild = new WeakReference<>(null);
     private Paint dimmedChildPaint;
+    private boolean overlayHidden;
 
     private final Player.Listener frameSizeSyncListener = new Player.Listener() {
         @Override
@@ -118,16 +123,41 @@ public final class LibassBridge {
     }
 
     /**
-     * Whether libass is actively rendering the currently selected ASS/SSA track.
-     * When true, subtitle sync adjustments take effect on the next rendered frame
-     * without repreparing the MediaItem.
+     * Whether libass renders the currently selected ASS/SSA track, or will once
+     * its script has loaded. When true, subtitle sync adjustments take effect on
+     * the next rendered frame without repreparing the MediaItem.
      */
     public boolean isRenderingSelectedTrack() {
+        return selectedAssFormat != null && !isUnsupportedEmbeddedAss(selectedAssFormat);
+    }
+
+    /** Embedded MKV ASS that Media3 draws as plain text; see {@link #buildParserFactory()}. */
+    private boolean isUnsupportedEmbeddedAss(Format format) {
+        return !embeddedFontsSupported
+                && MimeTypes.VIDEO_MATROSKA.equals(format.containerMimeType);
+    }
+
+    /** Takes the fonts attached to one video; see {@link #fontReceiver}. */
+    public interface FontReceiver {
+        /** Returns false once the video is gone, when no more of its fonts are needed. */
+        boolean addFont(String name, byte[] data);
+    }
+
+    /**
+     * Takes fonts attached to the video that is playing now, for a script that
+     * arrives without its container. Safe on any thread. A font is dropped once
+     * that video has been replaced or its player is gone, when it is over the
+     * size budget, or when the video's own extractor has already added it.
+     */
+    public FontReceiver fontReceiver() {
         ManagedHandler current = currentHandler();
-        return renderingSupported
-                && current != null
-                && !current.isRetired()
-                && current.handler.getTrack() != null;
+        if (current == null) return (name, data) -> false;
+        AssFontSession session = current.fontSession;
+        long generation = session.currentMediaGeneration();
+        return (name, data) -> {
+            session.addBundleFontIfCurrent(generation, name, data);
+            return session.currentMediaGeneration() == generation;
+        };
     }
 
     public SubtitleParser.Factory getParserFactory() {
@@ -152,6 +182,7 @@ public final class LibassBridge {
         }
         activeMediaLifecycleListener = null;
         activeAssListener = null;
+        selectedAssFormat = null;
         retireOverlay();
     }
 
@@ -215,9 +246,8 @@ public final class LibassBridge {
 
             @Override
             public SubtitleParser create(Format format) {
-                boolean unsupportedEmbeddedAss = MimeTypes.TEXT_SSA.equals(format.sampleMimeType)
-                        && MimeTypes.VIDEO_MATROSKA.equals(format.containerMimeType);
-                return unsupportedEmbeddedAss
+                return MimeTypes.TEXT_SSA.equals(format.sampleMimeType)
+                        && isUnsupportedEmbeddedAss(format)
                         ? media3Factory.create(format)
                         : currentAssFactory.create(format);
             }
@@ -322,6 +352,21 @@ public final class LibassBridge {
                     current.fontSession.onPlaylistReplaced();
                 }
             }
+
+            @Override
+            public void onTracksChanged(Tracks tracks) {
+                Format selected = findSelectedAssFormat(tracks);
+                // AssHandler ignores a newly selected track until its script
+                // has loaded and keeps drawing the previous one, for as long as
+                // the server takes to extract a sidecar. Reporting no tracks
+                // first makes it drop the previous one; it then draws the new
+                // one from its own callback, or when the script arrives.
+                if (current.handler.getTrack() != null
+                        && !Objects.equals(formatId(selected), formatId(selectedAssFormat))) {
+                    current.handler.onTracksChanged(Tracks.EMPTY);
+                }
+                selectedAssFormat = selected;
+            }
         };
         activeMediaLifecycleListener = lifecycleListener;
         activeAssListener = current.handler;
@@ -330,6 +375,26 @@ public final class LibassBridge {
         // Registered after AssHandler so its track update creates the render
         // before we correct the frame size to Silo's visible-video subtitle box.
         player.addListener(frameSizeSyncListener);
+    }
+
+    private static Format findSelectedAssFormat(Tracks tracks) {
+        for (Tracks.Group group : tracks.getGroups()) {
+            for (int index = 0; index < group.length; index++) {
+                Format format = group.getTrackFormat(index);
+                if (group.isTrackSelected(index) && isAss(format)) return format;
+            }
+        }
+        return null;
+    }
+
+    /** A parsed track keeps its original type in {@code codecs}. */
+    private static boolean isAss(Format format) {
+        return MimeTypes.TEXT_SSA.equals(format.sampleMimeType)
+                || MimeTypes.TEXT_SSA.equals(format.codecs);
+    }
+
+    private static String formatId(Format format) {
+        return format == null ? null : format.id;
     }
 
     /**
@@ -391,6 +456,17 @@ public final class LibassBridge {
         }
     }
 
+    /**
+     * Hides the libass overlay while something else is drawn in place of the
+     * selected subtitle. Kept on the bridge, so an overlay attached later
+     * starts hidden too.
+     */
+    public void setOverlayHidden(boolean hidden) {
+        overlayHidden = hidden;
+        AssSubtitleView overlay = overlayRef.get();
+        if (overlay != null) overlay.setVisibility(hidden ? View.INVISIBLE : View.VISIBLE);
+    }
+
     /** Adds one libass overlay beneath Media3's normal text cue layer. */
     public void attachTo(SubtitleView host) {
         ManagedHandler current = currentHandler();
@@ -424,6 +500,7 @@ public final class LibassBridge {
             });
         }
         overlayRef = new WeakReference<>(overlay);
+        overlay.setVisibility(overlayHidden ? View.INVISIBLE : View.VISIBLE);
         applyBrightness(overlay);
         fitOverlayAboveHostPadding(host, overlay);
         syncOverlayFrameSizeLater();
@@ -437,7 +514,7 @@ public final class LibassBridge {
      * The TV pads the caption canvas's bottom while its playback controls are
      * up, so Media3's text cues rise above them. The overlay is a child of
      * the same canvas. Left alone, the padding clipped a fixed-height overlay
-     * ({@link #constrainOverlayHeight}), cutting the script's bottom dialogue
+     * ({@link #placeOverlay}), cutting the script's bottom dialogue
      * away while signs higher up stayed, and shrank a MATCH_PARENT overlay so
      * libass squashed the whole script into the shorter frame. Instead a
      * negative bottom margin cancels the padding, so the overlay and the
@@ -490,32 +567,59 @@ public final class LibassBridge {
     }
 
     /**
-     * Keeps the libass overlay on the PICTURE when its host canvas reaches past
-     * it.
+     * Places the libass overlay over the whole video, in its host's space.
      *
      * The overlay is normally MATCH_PARENT of the SubtitleView, and libass
      * scales the script to the frame it is handed
-     * ({@link #syncOverlayFrameSize()}). Silo's screen-anchored "Bottom"
-     * subtitle preset extends that canvas down into the letterbox bar, which
-     * an overlay that simply followed it would answer by stretching the
-     * author's typesetting into the bar as well. ASS keeps its authored
-     * placement on every preset, so the overlay stays the picture's height and
-     * the canvas grows underneath it. The host lays children out from its top,
-     * which the canvas shares with the picture, so the height is the whole
-     * correction.
+     * ({@link #syncOverlayFrameSize()}). That canvas is laid out for Media3's
+     * text cues, so it can differ from the video: a TV insets it to the title
+     * safe area, a detected letterbox narrows it to the picture, and the
+     * screen-anchored "Bottom" preset extends it into the bar below. An overlay
+     * that followed it would cut off signs authored near the frame edges and
+     * squeeze or stretch the author's typesetting. ASS positions its events in
+     * the script's own PlayRes space and keeps its own margins, so the overlay
+     * takes the video's rectangle instead, which may start above and left of
+     * the host and reach past it. The host must then not clip its children.
      *
-     * @param heightPx the picture's height inside the host, or any
-     *                 non-positive value to restore the full host.
+     * @param left   the video's left edge relative to the host's
+     * @param top    the video's top edge relative to the host's
+     * @param width  the video's width, or any non-positive value to fill the
+     *               host again
+     * @param height the video's height
+     * @return whether the overlay's layout params changed, so its host has to
+     *         lay it out again
      */
-    public void constrainOverlayHeight(int heightPx) {
+    public boolean placeOverlay(int left, int top, int width, int height) {
         AssSubtitleView overlay = overlayRef.get();
-        if (overlay == null) return;
-        ViewGroup.LayoutParams params = overlay.getLayoutParams();
-        if (params == null) return;
-        int target = heightPx > 0 ? heightPx : ViewGroup.LayoutParams.MATCH_PARENT;
-        if (params.height == target) return;
-        params.height = target;
+        if (overlay == null) return false;
+        if (!(overlay.getLayoutParams() instanceof FrameLayout.LayoutParams)) return false;
+        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) overlay.getLayoutParams();
+        boolean fill = width <= 0 || height <= 0;
+        int targetWidth = fill ? ViewGroup.LayoutParams.MATCH_PARENT : width;
+        int targetHeight = fill ? ViewGroup.LayoutParams.MATCH_PARENT : height;
+        // FrameLayout places a child at its padding plus the margin.
+        ViewGroup host = overlay.getParent() instanceof ViewGroup ? (ViewGroup) overlay.getParent() : null;
+        int targetLeft = fill || host == null ? 0 : left - host.getPaddingLeft();
+        int targetTop = fill || host == null ? 0 : top - host.getPaddingTop();
+        int targetGravity = Gravity.TOP | Gravity.LEFT;
+        if (params.width == targetWidth && params.height == targetHeight
+                && params.leftMargin == targetLeft && params.topMargin == targetTop
+                && params.gravity == targetGravity) {
+            return false;
+        }
+        params.width = targetWidth;
+        params.height = targetHeight;
+        params.leftMargin = targetLeft;
+        params.topMargin = targetTop;
+        // LEFT, not START: the margins are physical offsets from the video.
+        params.gravity = targetGravity;
         overlay.setLayoutParams(params);
+        return true;
+    }
+
+    /** Restores the overlay to the size of its host. */
+    public boolean fillHost() {
+        return placeOverlay(0, 0, 0, 0);
     }
 
     /** Removes the view that still points at the retiring handler. */

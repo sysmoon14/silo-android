@@ -29,7 +29,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -39,15 +38,10 @@ import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import org.siloserver.silo.common.overlays.CardOverlayVariant
-import org.siloserver.silo.common.overlays.CardOverlays
-import org.siloserver.silo.common.overlays.LocalCardOverlayUiState
 import org.siloserver.silo.overlays.OverlayData
 import org.siloserver.silo.tv.ui.theme.RowDimens
 import org.siloserver.silo.tv.ui.theme.cardScaled
 import org.siloserver.silo.tv.ui.theme.siloCardDefaults
-import org.siloserver.silo.common.i18n.LocaleFormat
-import org.siloserver.silo.common.i18n.currentNumberLocale
 import org.siloserver.silo.common.ui.components.WatchProgressBar
 import org.siloserver.silo.common.ui.components.WatchProgressBarDefaults
 
@@ -70,7 +64,8 @@ fun TvEpisodeCard(
     hideStill: Boolean = false,
     modifier: Modifier = Modifier,
     seriesTitle: String? = null,
-    year: Int? = null,
+    /** The line under a title that isn't an episode, such as "2019 – 2023". */
+    years: String? = null,
     seasonNumber: Int? = null,
     episodeNumber: Int? = null,
     /** The series' `episode_labels`; "air_date" (sports) shows [airDate] in place of the numbers. */
@@ -92,7 +87,6 @@ fun TvEpisodeCard(
     contentKey: Any? = null,
     onLongClick: (() -> Unit)? = null,
 ) {
-    val overlayState = LocalCardOverlayUiState.current
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
@@ -149,24 +143,12 @@ fun TvEpisodeCard(
                         ),
                 )
 
-                // Card-overlay badge layer. Over the still + scrim, under the
-                // play affordance + progress bar. Never intercepts focus.
-                // The lower badges sit in the corner like the upper ones, and
-                // rise clear of the progress bar when the card draws one.
-                if (overlayState.enabled && overlay != null) {
-                    CardOverlays(
-                        data = overlay,
-                        prefs = overlayState.prefs,
-                        variant = CardOverlayVariant.Wide,
-                        scale = TvCardOverlayScale,
-                        bottomInset = if (progress != null && progress > 0f) {
-                            TvEpisodeCardOverlayProgressBottomInset
-                        } else {
-                            TvEpisodeCardOverlayBottomInset
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
+                TvCardOverlays(
+                    overlay = overlay,
+                    userState = userState,
+                    wide = true,
+                    hasProgressBar = progress != null && progress > 0f,
+                )
 
                 if (progress != null) WatchProgressBar(progress, height = WatchProgressBarDefaults.TvHeight)
             }
@@ -196,7 +178,7 @@ fun TvEpisodeCard(
             val secondaryLine = when {
                 seriesTitle != null -> tvEpisodeTitleLine(seasonNumber, episodeNumber, title, episodeLabels, airDate)
                 episodeTag != null -> episodeTag
-                else -> year?.let { LocaleFormat.integer(it, currentNumberLocale()) }
+                else -> years
             }
             if (secondaryLine != null) {
                 Text(
@@ -208,7 +190,6 @@ fun TvEpisodeCard(
                     color = Color.White.copy(alpha = 0.75f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Start,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -229,13 +210,3 @@ fun tvEpisodeCardWidth(): Dp = TvEpisodeCardWidth.cardScaled()
 
 /** Hoisted so every card shares one instance instead of allocating a shape per composition. */
 private val TvEpisodeCardShape = RoundedCornerShape(8.dp)
-
-/** Unscaled, scaled by [TvCardOverlayScale]: the badges' bottom inset on a card without progress. */
-private val TvEpisodeCardOverlayBottomInset = 12.dp
-
-/**
- * Unscaled. Scaled by [TvCardOverlayScale] it puts the badges just above
- * the progress bar.
- */
-private val TvEpisodeCardOverlayProgressBottomInset =
-    WatchProgressBarDefaults.BadgeClearance / TvCardOverlayScale

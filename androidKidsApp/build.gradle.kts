@@ -1,8 +1,9 @@
+import com.android.build.api.variant.HasHostTestsBuilder
+import com.android.build.api.variant.HostTestBuilder
+
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.compose.multiplatform)
     alias(libs.plugins.compose.compiler)
-    alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.kotlin.serialization)
 }
 
@@ -44,59 +45,16 @@ val kidsVersionCode = providers
     }
     .orElse(1)
 
-kotlin {
-    androidTarget {
-        compilerOptions {
-            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
-        }
-    }
-
-    sourceSets {
-        androidMain.dependencies {
-            implementation(project(":shared"))
-            implementation(project(":android-shared"))
-            implementation(libs.kotlinx.serialization.json)
-            implementation(compose.material3)
-            implementation(compose.materialIconsExtended)
-            implementation(compose.ui)
-            implementation(compose.runtime)
-            implementation(compose.foundation)
-            implementation(libs.activity.compose)
-            implementation(libs.lifecycle.runtime.compose)
-            implementation(libs.lifecycle.viewmodel.compose)
-            implementation(libs.lifecycle.process)
-            implementation(libs.navigation.compose)
-            implementation(libs.koin.android)
-            implementation(libs.koin.compose)
-            implementation(libs.koin.compose.viewmodel)
-            implementation(libs.coil.compose)
-            implementation(libs.coil.network.okhttp)
-            implementation(libs.zxing.core)
-            implementation(libs.ktor.client.core)
-            implementation(libs.media3.exoplayer)
-            implementation(libs.media3.exoplayer.hls)
-            implementation(libs.media3.datasource.okhttp)
-            implementation(libs.media3.ui)
-            implementation(libs.media3.session)
-            implementation(libs.media3.common.ktx)
-            implementation(libs.kotlinx.coroutines.android)
-            implementation(libs.androidx.work.runtime.ktx)
-        }
-
-        androidUnitTest.dependencies {
-            implementation(kotlin("test"))
-            implementation(kotlin("test-junit"))
-            implementation(libs.kotlinx.coroutines.test)
-            implementation(libs.robolectric)
-            implementation(libs.androidx.test.core)
-            implementation(libs.compose.ui.test.junit4)
-        }
-    }
-}
-
 android {
     namespace = "org.siloserver.silo.kids"
-    compileSdk = 36
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
+    // The Kotlin Multiplatform folder names, kept as the other apps keep theirs.
+    sourceSets {
+        getByName("main").setRoot("src/androidMain")
+        getByName("test").setRoot("src/androidUnitTest")
+    }
     defaultConfig {
         // Not org.siloserver.silo: this app installs beside the phone app and
         // is not part of its store listing.
@@ -109,6 +67,9 @@ android {
         // Where the grown-ups page looks for new versions: GitHub releases
         // tagged kids-vX.Y.Z with a silo-kids-X.Y.Z-CODE.apk attached.
         buildConfigField("String", "UPDATE_REPO", "\"${kidsUpdateRepo.get()}\"")
+        // Fire tablets are ARM. Leaving out the emulator-only x86 copies of the
+        // native libraries keeps the download for an update about a third smaller.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     buildFeatures {
         compose = true
@@ -194,8 +155,55 @@ android {
     }
 }
 
+// Tests run against the debug build only, as the phone app's do.
+androidComponents {
+    beforeVariants(selector().withBuildType("release")) { variant ->
+        (variant as HasHostTestsBuilder)
+            .hostTests[HostTestBuilder.UNIT_TEST_TYPE]
+            ?.enable = false
+    }
+}
+
 dependencies {
+    implementation(project(":shared"))
+    implementation(project(":android-shared"))
+    implementation(libs.kotlinx.serialization.json)
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.material3)
+    implementation(libs.compose.material.icons.extended)
+    implementation(libs.compose.ui)
+    implementation(libs.compose.runtime)
+    implementation(libs.compose.foundation)
+    implementation(libs.activity.compose)
+    implementation(libs.lifecycle.runtime.compose)
+    implementation(libs.lifecycle.viewmodel.compose)
+    implementation(libs.lifecycle.process)
+    implementation(libs.navigation.compose)
+    implementation(libs.koin.android)
+    implementation(libs.koin.compose)
+    implementation(libs.koin.compose.viewmodel)
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
+    implementation(libs.zxing.core)
+    implementation(libs.ktor.client.core)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.exoplayer.hls)
+    implementation(libs.media3.datasource.okhttp)
+    implementation(libs.media3.ui)
+    implementation(libs.media3.session)
+    implementation(libs.media3.common.ktx)
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.androidx.work.runtime.ktx)
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     // createComposeRule launches a ComponentActivity declared by this manifest.
+    debugImplementation(platform(libs.compose.bom))
     debugImplementation(libs.compose.ui.test.manifest)
+
+    testImplementation(kotlin("test"))
+    testImplementation(kotlin("test-junit"))
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
 }

@@ -27,6 +27,7 @@ import org.siloserver.silo.kids.device.KidsCrashReports
 import org.siloserver.silo.kids.device.KidsUpdater
 import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
+import org.siloserver.silo.common.downloads.withNewConnections
 import org.siloserver.silo.common.network.AndroidDeviceMetadataProvider
 import org.siloserver.silo.common.network.CleartextConsentStore
 import org.siloserver.silo.common.network.DataStoreCleartextConsentStore
@@ -193,6 +194,17 @@ val kidsModule = module {
             androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(),
         )
     }
+    // Downloads use their own connections, so a long save never holds up browsing.
+    single(org.siloserver.silo.common.downloads.DownloadHttp) {
+        org.siloserver.silo.network.createSiloClient(
+            tokenManager = get(),
+            deviceMetadataProvider = getOrNull(),
+            diagnosticsObserver = getOrNull(),
+            cleartextOriginConsent = getOrNull(),
+            accessChangeSignals = get(),
+            http1Only = true,
+        ).withNewConnections()
+    }
 
     // What the shared player needs from each app. Subtitles are never shown
     // here, but the player cannot be built without a subtitle manager.
@@ -333,12 +345,15 @@ val kidsModule = module {
             capabilityDetector = get(),
             bookmarksStore = get(),
             userItemStatePort = get(),
+            personalDataRepository = get(),
             outboxSyncScheduler = get(),
             finalPlaybackPositionWriter = get(),
             serverRegistry = get(),
             profileRepository = get(),
             offlineMediaResolver = get(),
             audiobookSettings = get(),
+            playerSettings = get(),
+            activePlayer = get(),
             seekIntervalStore = get(),
             audiobookSeekRouter = get(),
             savedStateHandle = get(),

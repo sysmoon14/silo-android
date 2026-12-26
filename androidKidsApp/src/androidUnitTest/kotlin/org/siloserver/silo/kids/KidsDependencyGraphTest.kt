@@ -11,6 +11,8 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
+import org.siloserver.silo.common.downloads.DownloadHttp
+import org.siloserver.silo.common.settings.PlayerSettingsStore
 import org.junit.runner.RunWith
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.Koin
@@ -109,6 +111,8 @@ class KidsDependencyGraphTest {
         // What KidsWorkerFactory hands the download workers.
         assertNotNull(koin.get<DownloadMetadataStore>())
         assertNotNull(koin.get<HttpClient>())
+        assertNotNull(koin.get<HttpClient>(DownloadHttp))
+        assertNotNull(koin.get<PlayerSettingsStore>())
         assertNotNull(koin.get<ApiV2Gate>())
     }
 

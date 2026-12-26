@@ -40,14 +40,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import org.siloserver.silo.common.cards.LocalCardPresentation
 import org.siloserver.silo.common.overlays.CardOverlayVariant
 import org.siloserver.silo.common.overlays.CardOverlays
 import org.siloserver.silo.common.overlays.LocalCardOverlayUiState
 import org.siloserver.silo.model.catalog.MediaItemUserState
+import org.siloserver.silo.overlays.CardWatchStatus
 import org.siloserver.silo.overlays.OverlayData
 import org.siloserver.silo.common.ui.components.WatchProgressBar
+import org.siloserver.silo.model.catalog.BrowseItem
 import org.siloserver.silo.model.catalog.EpisodeLabel
+import org.siloserver.silo.model.catalog.cardYears
+import org.siloserver.silo.model.section.episodeCardLabel
 import org.siloserver.silo.common.i18n.text
 
 /**
@@ -87,7 +90,7 @@ fun BackdropCard(
     remainingMinutes: Int? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    width: Dp = 280.dp * LocalCardPresentation.current.posterSize.posterScale,
+    width: Dp = stillRowCardWidth(),
     userState: MediaItemUserState? = null,
     overlay: OverlayData? = null,
     actions: MediaCardActions = MediaCardActions(),
@@ -144,17 +147,12 @@ fun BackdropCard(
                     ),
             )
 
-            // Continue Watching / Next Up use the same server-configured
-            // badges as Apple, tvOS, and Android TV. The wide preset leaves
-            // the lower corners clear of the resume progress treatment.
-            if (overlayState.enabled && overlay != null) {
-                CardOverlays(
-                    data = overlay,
-                    prefs = overlayState.prefs,
-                    variant = CardOverlayVariant.Wide,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
+            CardOverlays(
+                data = overlay.takeIf { overlayState.enabled },
+                prefs = overlayState.prefs,
+                variant = CardOverlayVariant.Wide,
+                watchStatus = CardWatchStatus.of(userState),
+            )
 
             // Play button circle
             Box(
@@ -181,6 +179,7 @@ fun BackdropCard(
             }
 
             if (progress != null) WatchProgressBar(progress)
+            DownloadedMark(actions.metadata?.id, clearsProgressBar = progress != null && progress > 0f)
         }
 
         Spacer(modifier = Modifier.height(6.dp))
@@ -263,6 +262,20 @@ internal fun episodeCaption(
         // stays bare so its own script still sets the paragraph direction.
         else -> "$episodeTag \u2022 \u2068$title\u2069"
     }
+}
+
+/** A grid card's title and years, and the episode line that takes their place. */
+internal class CardCaption(val title: String, val episode: String?, val years: String?)
+
+/** An episode leads with its series, then "S01E02 \u2022 Title", as in a Home row. */
+@Composable
+internal fun BrowseItem.cardCaption(): CardCaption {
+    val label = episodeCardLabel() ?: return CardCaption(title, episode = null, years = cardYears()?.text())
+    return CardCaption(
+        title = label.seriesTitle,
+        episode = episodeCaption(seasonNumber, episodeNumber, label.episodeTitle, episodeLabels, airDate),
+        years = null,
+    )
 }
 
 /**
